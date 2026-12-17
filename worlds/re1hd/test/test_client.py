@@ -207,6 +207,18 @@ class PickupTests(BridgeTest):
         self.assertIn("Mirror Corridor - Golden Arrow", on)
         self.assertEqual(self.game.slot(2), (0, 0))
 
+    def test_barrys_magnum_taken_back_at_once_and_quietly(self):
+        """2026-12-16 19:58 (TessarionAM): it took a few seconds (time to equip it) and said so on
+        screen - now it goes the instant it's picked up, like every other check."""
+        b = self.bridge()
+        b.tick([])
+        self.game.flag("Jessica's Tomb - Barry's Magnum")
+        self.game.set_slot(2, 15, 6)
+        on = b.tick([])
+        self.assertIn("Jessica's Tomb - Barry's Magnum", on)
+        self.assertEqual(self.game.slot(2), (0, 0))
+        self.assertFalse([n for n in b.notices if "Magnum" in str(n)])
+
     def test_stacked_ammo_only_loses_the_pickup_amount(self):
         self.game.set_slot(2, 17, 10)
         b = self.bridge()
@@ -836,6 +848,7 @@ class TrapAndDeathLinkTests(RoomTests):
         self.assertEqual(self.hp(), 1)
         self.jill(100)
         b.trap_can_kill = True
+        b.last_trap_at = 0.0                     # skip the pacing gap (TRAP_GAP)
         b.tick([self.trap("Damage Trap"), self.trap("Damage Trap", 1)])
         self.assertEqual(self.hp(), 0)
 
@@ -1582,6 +1595,24 @@ class RecordSlotTests(BridgeTest):
         self.assertIn(8, ids)
         self.assertIn(64, ids)
 
+    def test_record_slots_emptied_in_the_box_screen_are_written_back(self):
+        """2026-12-16 19:08: an item put in slot 255 and taken out again left the slot empty, and
+        the save looked like another seed's."""
+        b = self.bridge()
+        b.seed_tag = 777
+        b.tick([])
+        b.state.delivered = 142
+        self.game.set_box(255, 0, 142)
+        self.open_box_ui()
+        self.game.set_box(254, 0, 0)                        # in, then out again: slot wiped
+        self.game.set_box(255, 0, 0)
+        b.tick([])
+        self.open_box_ui(False)
+        b.tick([])
+        self.assertEqual(self.game.box(254), (0, 777))
+        self.assertEqual(self.game.box(255), (0, 142))
+        self.assertTrue(b.save_known_ours)
+
     def test_unknown_items_sort_into_groups(self):
         from ..client.box_sort import sorted_box, sort_key_table
         t = sort_key_table()
@@ -1632,8 +1663,11 @@ class NewTrapTests(TrapAndDeathLinkTests):
         b = self.bridge()
         b.tick([self.trap("Fake Item Trap")])
         self.assertEqual(b.state.delivered, 1)
-        text, kind = b.notices[-1]
-        self.assertTrue(text.startswith("Bob sent you ") and kind == "received")
+        parts, kind = b.notices[-1]
+        from ..client.overlay import ITEM_COLOUR
+        self.assertEqual(parts[0], ("Bob sent you ", None))
+        self.assertEqual(kind, "received")
+        self.assertIn(parts[1][1], (ITEM_COLOUR["progression"], ITEM_COLOUR["useful"]))   # as a real one
         self.assertEqual(len(b.timed_notices), 1)
         b.timed_notices[0] = (0, b.timed_notices[0][1], "info")
         b.tick([self.trap("Fake Item Trap")])
@@ -1652,6 +1686,7 @@ class NewTrapTests(TrapAndDeathLinkTests):
         rec = [self.trap("Fake Crash Trap"), self.trap("Window Shake Trap", 1), self.trap("To Be Continued Trap", 2)]
         for _ in range(3):
             b.tick(rec)
+            b.last_trap_at = 0.0                 # skip the pacing gap (TRAP_GAP)
         self.assertEqual([n for n, _ in b.fun_requests], ["Fake Crash Trap", "Window Shake Trap", "To Be Continued Trap"])
 
     def test_infinite_ammo_tops_up_the_equipped_gun(self):
@@ -1659,22 +1694,22 @@ class NewTrapTests(TrapAndDeathLinkTests):
         struct.pack_into("<ii", self.game.mem, INV + EQUIPPED_SLOT_OFFSET, 3, 10)
         self.game.set_slot(0, 3, 10)
         b = self.bridge()
-        b.tick([self.trap("Infinite Ammo (20s)")])
+        b.tick([self.trap("Infinite Ammo (60s)")])
         struct.pack_into("<ii", self.game.mem, INV + EQUIPPED_SLOT_OFFSET, 3, 4)   # fired 6
         self.game.set_slot(0, 3, 4)
-        b.tick([self.trap("Infinite Ammo (20s)")])
+        b.tick([self.trap("Infinite Ammo (60s)")])
         self.assertEqual(struct.unpack_from("<ii", self.game.mem, INV + EQUIPPED_SLOT_OFFSET), (3, 10))
         self.assertEqual(self.game.slot(0), (3, 10))
         b.infinite_until = time.time() - 1                # 20 s later
         struct.pack_into("<ii", self.game.mem, INV + EQUIPPED_SLOT_OFFSET, 3, 4)
-        b.tick([self.trap("Infinite Ammo (20s)")])
+        b.tick([self.trap("Infinite Ammo (60s)")])
         self.assertEqual(struct.unpack_from("<ii", self.game.mem, INV + EQUIPPED_SLOT_OFFSET), (3, 4))
 
     def test_infinite_ammo_on_empty_gun_uses_capacity(self):
         self.jill()
         struct.pack_into("<ii", self.game.mem, INV + EQUIPPED_SLOT_OFFSET, 6, 0)  # empty Shotgun
         b = self.bridge()
-        b.tick([self.trap("Infinite Ammo (20s)")])
+        b.tick([self.trap("Infinite Ammo (60s)")])
         self.assertEqual(struct.unpack_from("<ii", self.game.mem, INV + EQUIPPED_SLOT_OFFSET), (6, 6))
 
 
@@ -1703,7 +1738,7 @@ class DefenceBundleTests(DefensiveItemTests):
 class EffectNameTests(unittest.TestCase):
     def test_every_trap_and_effect_item_is_handled_by_the_client(self):
         from ..items import item_table
-        names = {n for n, d in item_table.items() if d.group in ("Traps", "Fun Traps")} | {"Infinite Ammo (20s)"}
+        names = {n for n, d in item_table.items() if d.group in ("Traps", "Fun Traps")} | {"Infinite Ammo (60s)", "Stars Emblem"}
         self.assertEqual(names, set(EFFECT_ITEMS))
 
     def test_cave_call_passes_three_arguments_and_restores_esp(self):
@@ -1718,7 +1753,7 @@ class EffectNameTests(unittest.TestCase):
 class FunEffectTests(unittest.TestCase):
     def test_shake_ends_where_it_started(self):
         from ..client.fun_effects import shake_offsets
-        offs = shake_offsets(1.2, 16, seed=1)
+        offs = shake_offsets(1.2, 16, seed=1)   # explicit length: unchanged by the 2.7 s default
         self.assertEqual(offs[-1], (0, 0))
         self.assertTrue(all(abs(dx) <= 16 and abs(dy) <= 16 for dx, dy in offs))
 
@@ -2082,3 +2117,687 @@ class PlaytestLogTests(RoomTests):
         with self.assertLogs("RE1HDClient", "INFO") as cm:
             b.tick([])
         self.assertTrue(any("Death research real death t+0.0" in l for l in cm.output))
+
+
+class DefenseGuardTests(BridgeTest):
+    """Players' report (2026-12-15): a defensive item equipped with a count of 0 is unlimited (the
+    game's defence routine only decrements a count above 0). The client puts it away with the
+    game's own function, as the game does when the last one is used."""
+
+    def setup_game(self, kind, dagger=0, battery=0):
+        FakeSaver.last = None
+        struct.pack_into("<ii", self.game.mem, FLAGS + hv.CURRENT_ROOM_OFFSET, 1, 5)
+        struct.pack_into("<i", self.game.mem, 0x4000 + 0x15DC, kind)
+        struct.pack_into("<i", self.game.mem, INV + hv.DEFENSE_COUNT_OFFSETS[112], dagger)
+        struct.pack_into("<i", self.game.mem, INV + hv.DEFENSE_COUNT_OFFSETS[121], battery)
+        b = self.bridge()
+        b.autosaver_factory = FakeSaver
+        b.tick([])
+        return b
+
+    def calls(self):
+        return [c for c in getattr(FakeSaver.last, "calls", []) if c[0] == "remove_defense"] if FakeSaver.last else []
+
+    def test_empty_dagger_is_put_away(self):
+        b = self.setup_game(kind=1)
+        b.tick([])
+        self.assertEqual(self.calls(), [])                         # not straight away...
+        b.defense_zero_since -= 2
+        b.tick([])
+        self.assertEqual(self.calls(), [("remove_defense", 0x4000)])   # ...after a second
+        self.assertEqual(FakeSaver.last.in_control[-1], True)
+
+    def test_empty_stun_gun_is_put_away(self):
+        b = self.setup_game(kind=3, dagger=2)                      # daggers left, no batteries
+        b.tick([])
+        b.defense_zero_since -= 2
+        b.tick([])
+        self.assertEqual(self.calls(), [("remove_defense", 0x4000)])
+
+    def test_held_but_not_equipped_is_equipped(self):
+        """TessarionAM (05:29): received daggers must auto-equip again."""
+        b = self.setup_game(kind=0, dagger=2)
+        b.tick([])
+        b.defense_zero_since -= 2
+        b.tick([])
+        got = [c for c in getattr(FakeSaver.last, "calls", []) if c[0] == "equip_defense"]
+        self.assertEqual(got, [("equip_defense", 0x4000, (1,))])
+        FakeSaver.last.calls = []
+        b = self.setup_game(kind=0, battery=1)                     # no daggers: the stun gun
+        struct.pack_into("<i", self.game.mem, 0x4000 + 0x1580, 1)   # Jill's column
+        b.tick([])
+        b.defense_zero_since -= 2
+        b.tick([])
+        got = [c for c in getattr(FakeSaver.last, "calls", []) if c[0] == "equip_defense"]
+        self.assertEqual(got, [("equip_defense", 0x4000, (3,))])
+
+    def test_same_kind_is_equipped_again(self):
+        """2026-12-15: after a stun gun use, the stun gun goes back on (not a dagger) while
+        battery packs are left."""
+        b = self.setup_game(kind=3, dagger=2, battery=2)
+        struct.pack_into("<i", self.game.mem, 0x4000 + 0x1580, 1)   # Jill's column
+        b.tick([])                                                  # stun gun seen equipped
+        struct.pack_into("<i", self.game.mem, 0x4000 + 0x15DC, 0)   # used: the game took it off
+        b.tick([])
+        b.defense_zero_since -= 2
+        b.tick([])
+        got = [c for c in getattr(FakeSaver.last, "calls", []) if c[0] == "equip_defense"]
+        self.assertEqual(got, [("equip_defense", 0x4000, (3,))])
+
+    def test_left_alone_with_a_count(self):
+        for kind, dagger, battery in ((1, 3, 0), (3, 0, 1), (0, 0, 0)):
+            b = self.setup_game(kind=kind, dagger=dagger, battery=battery)
+            b.tick([])
+            if b.defense_zero_since is not None:
+                b.defense_zero_since -= 2
+            b.tick([])
+            self.assertEqual(self.calls(), [], (kind, dagger, battery))
+
+    def test_function_and_bytes(self):
+        from ..client.autosave import ADDR, CALLABLE
+        self.assertEqual(ADDR["hd_6699874012183562949"]["remove_defense"], 0x4FB2A0)
+        self.assertEqual(CALLABLE["remove_defense"].hex(), "568bf18b0d842ecf0085c974")
+        self.assertEqual(ADDR["hd_6699874012183562949"]["equip_defense"], 0x6AC030)
+        self.assertEqual(CALLABLE["equip_defense"].hex(), "8b4424048981481d00008389")
+
+
+class ExcessWeaponTests(BridgeTest):
+    """Players' report (2026-12-15): two Barry's Magnums. Copies beyond the ones received from the
+    multiworld are taken back a second after they appear (any room) - from the box first, never
+    out of her hands."""
+
+    def run_in(self, room, received=(), equipped=0):
+        struct.pack_into("<ii", self.game.mem, FLAGS + hv.CURRENT_ROOM_OFFSET, room >> 8, room & 0xFF)
+        struct.pack_into("<ii", self.game.mem, INV + 0x80, equipped, 0)
+        b = self.bridge()
+        rec = items(*received)
+        b.tick(rec)
+        b.state.delivered = len(rec)               # treat these as already delivered
+        b.tick(rec)                                # extra copy first seen
+        b.excess_seen = {k: v - 5 for k, v in b.excess_seen.items()}
+        b.tick(rec)
+        return b
+
+    def held(self):
+        inv = [self.game.slot(i)[0] for i in range(8)].count(15)
+        box = [self.game.box(i)[0] for i in range(254)].count(15)
+        return inv, box
+
+    def test_game_copy_taken_back_after_the_scene(self):
+        self.game.set_slot(2, 15, 6)                  # the game's copy, nothing received
+        self.run_in(0x31A)                            # Altar Stairway Passage
+        self.assertEqual(self.held(), (0, 0))
+
+    def test_taken_in_the_tomb_too(self):
+        """2026-12-15 (TessarionAM): waiting until Jill left the tomb let the extra gun be used."""
+        self.game.set_slot(2, 15, 6)
+        self.run_in(0x315)                            # Jessica's Tomb
+        self.assertEqual(self.held(), (0, 0))
+
+    def test_not_before_the_pickup_settles(self):
+        self.game.set_slot(2, 15, 6)
+        struct.pack_into("<ii", self.game.mem, FLAGS + hv.CURRENT_ROOM_OFFSET, 3, 0x15)
+        b = self.bridge()
+        b.tick([])
+        b.tick([])
+        self.assertEqual(self.held(), (1, 0))
+
+    def test_received_copy_kept_box_extra_removed(self):
+        self.game.set_slot(2, 15, 6)                  # received copy in the inventory
+        self.game.set_box(3, 15, 6)                   # the game's extra in the box
+        self.run_in(0x31A, received=[(15, "Barry's Magnum from Friend")])
+        self.assertEqual(self.held(), (1, 0))
+
+    def test_never_out_of_her_hands(self):
+        self.game.set_slot(2, 15, 6)                  # her only copy, equipped, none received
+        self.run_in(0x31A, equipped=15)
+        self.assertEqual(self.held(), (1, 0))
+
+    def test_two_in_inventory_one_received(self):
+        self.game.set_slot(2, 15, 6)
+        self.game.set_slot(4, 15, 6)
+        self.run_in(0x31A, received=[(15, "Barry's Magnum from Friend")], equipped=15)
+        self.assertEqual(self.held(), (1, 0))
+
+
+class AmmoDeliveryTests(BridgeTest):
+    """0.9.35: with ammo_amounts on, an ammo item delivers its rolled amount (the same every time)."""
+
+    def test_rolled_amount_delivered(self):
+        from ..game_data import ammo_amount
+        b = self.bridge()
+        b.ammo_mode = 2
+        rec = [Incoming(0, 18, "Shotgun Shells from Bob", key="seed:1:2:77")]
+        b.tick(rec)
+        b.tick(rec)
+        want = ammo_amount(18, 2, "seed:1:2:77")
+        self.assertIn(want, (1, 2))
+        self.assertIn((18, want), [self.game.box(i) for i in range(10)])
+
+    def test_vanilla_mode_unchanged(self):
+        b = self.bridge()
+        rec = [Incoming(0, 18, "Shotgun Shells from Bob", key="seed:1:2:77")]
+        b.tick(rec)
+        b.tick(rec)
+        self.assertIn((18, 6), [self.game.box(i) for i in range(10)])
+
+
+
+class ShakeLengthTest(unittest.TestCase):
+    def test_default_is_2_7_seconds(self):                      # TessarionAM (2026-12-15): +1.5 s
+        import inspect
+        from ..client.fun_effects import shake, shake_offsets
+        self.assertEqual(inspect.signature(shake).parameters["seconds"].default, 2.7)
+        self.assertEqual(inspect.signature(shake_offsets).parameters["seconds"].default, 2.7)
+
+
+class AquaExitTests(BridgeTest):
+    """TessarionAM, 2026-12-15: the Aqua Ring Exit door (flag 44) is unlocked once Jill is in the
+    Control Room or Storage, so a shortcut out after the drain can't cut the Walkway side off."""
+
+    def flag_set(self):
+        from ..client.wrong_door import UNLOCK_FLAGS
+        return bool(self.game.mem[FLAGS + UNLOCK_FLAGS + 44 // 8] >> (44 % 8) & 1)
+
+    def enter(self, stage, room):
+        struct.pack_into("<ii", self.game.mem, FLAGS + hv.CURRENT_ROOM_OFFSET, stage, room)
+        b = self.bridge()
+        b.tick([])
+        b.tick([])
+        return b
+
+    def test_unlocked_in_control_room(self):
+        self.enter(4, 0x11)                  # 0x411 Control Room
+        self.assertTrue(self.flag_set())
+
+    def test_left_alone_elsewhere(self):
+        self.enter(4, 0x0D)                  # 0x40d Aqua Ring Entry
+        self.assertFalse(self.flag_set())
+
+
+class PreloadTests(unittest.TestCase):
+    """2026-12-15: lazily imported client modules are loaded at start, so replacing the .apworld
+    while the client runs can't break a trap (zipimport: bad local file header)."""
+
+    def test_every_listed_module_exists(self):
+        import importlib
+        from ..client import RE1HDClient as c
+        for name in c.PRELOAD:
+            self.assertIsNotNone(importlib.util.find_spec(f"worlds.re1hd.client.{name}"), name)
+        for name in c.PRELOAD_WORLD:
+            self.assertIsNotNone(importlib.util.find_spec(f"worlds.re1hd.{name}"), name)
+
+    def test_lazy_imports_are_all_preloaded(self):
+        import os
+        import re
+        from ..client import RE1HDClient as c
+        here = os.path.join(os.path.dirname(__file__), "..", "client")
+        lazy = set()
+        for f in os.listdir(here):
+            if f.endswith(".py"):
+                for line in open(os.path.join(here, f), encoding="utf-8"):
+                    m = re.match(r"\s+from \.(\.?)(\w*)\s+import\s+(\w+)", line)
+                    if m:
+                        world, mod, name = m.groups()
+                        mod = mod or name
+                        if mod != "client":
+                            lazy.add((bool(world), mod))
+        missing = {m for w, m in lazy if m not in (c.PRELOAD_WORLD if w else c.PRELOAD)
+                   and m not in ("game_bridge", "door_shuffle_client")}
+        self.assertGreater(len(lazy), 10)
+        self.assertEqual(missing, set())
+
+
+class CriticalFlashTests(TrapAndDeathLinkTests):
+    """2026-12-16 (TessarionAM): the red danger flash plays with the Critical Damage Trap."""
+
+    def test_flash_requested(self):
+        from ..client.game_bridge import CRITICAL_FLASH
+        self.jill()
+        b = self.bridge()
+        b.tick([self.trap("Critical Damage Trap")])
+        self.assertIn(CRITICAL_FLASH, [r[0] for r in b.fun_requests])
+
+
+class BlackAndWhiteTests(unittest.TestCase):
+    """2026-12-16 (TessarionAM): Black and White Trap - grey until Jill leaves the room."""
+
+    class Colour:
+        def __init__(self, works=True):
+            self.works, self.now, self.calls = works, None, []
+
+        def set(self, matrix):
+            if not self.works:
+                return False
+            self.now = matrix
+            self.calls.append(matrix)
+            return True
+
+        def reset(self, force=False):
+            self.now = "identity"
+
+    def make(self, works=True, front=100):
+        from ..client.screen_colour import BlackAndWhiteRoom
+        self.t = 1000.0
+        self.front = front
+        return BlackAndWhiteRoom(self.Colour(works), lambda: self.front, lambda: self.t)
+
+    def test_grey_until_the_next_room(self):
+        from ..client.screen_colour import GREYSCALE
+        g = self.make()
+        self.assertTrue(g.start(0x106))
+        self.assertEqual(g.effect.colour.now, GREYSCALE)
+        g.tick(0x106, 100)
+        self.assertTrue(g.active)
+        g.tick(0x105, 100)
+        self.assertFalse(g.active)
+        self.assertEqual(g.effect.colour.now, "identity")
+
+    def test_normal_while_alt_tabbed(self):
+        from ..client.screen_colour import GREYSCALE, IDENTITY
+        g = self.make(front=55)
+        g.start(0x106)
+        g.tick(0x106, 100)                     # another program is in front
+        self.assertEqual(g.effect.colour.now, IDENTITY)
+        self.front = 100
+        g.tick(0x106, 100)
+        self.assertEqual(g.effect.colour.now, GREYSCALE)
+
+    def test_ends_without_jill_or_after_the_limit(self):
+        from ..client.screen_colour import MAX_SECONDS
+        g = self.make()
+        g.start(0x106)
+        g.tick(None, 100)
+        self.assertFalse(g.active)
+        g.start(0x106)
+        self.t += MAX_SECONDS + 1
+        g.tick(0x106, 100)
+        self.assertFalse(g.active)
+
+    def test_no_api_means_no_effect(self):
+        g = self.make(works=False)
+        self.assertFalse(g.start(0x106))
+        self.assertFalse(g.active)
+
+    def test_old_item_slot_kept(self):
+        from ..items import item_table
+        self.assertNotIn("Danger Flash Trap", item_table)
+        ids = sorted(d.code for d in item_table.values())
+        self.assertEqual(ids, list(range(ids[0], ids[0] + len(ids))))
+
+
+
+class ScreenWarpTests(unittest.TestCase):
+    """2026-12-16 (TessarionAM): Upside Down and 1996 traps (one room each)."""
+
+    def test_4_3_box(self):
+        from ..client.screen_warp import box_4_3
+        self.assertEqual(box_4_3(1920, 1080), (240, 0, 1440, 1080))
+        self.assertEqual(box_4_3(3840, 2160), (480, 0, 2880, 2160))
+        self.assertEqual(box_4_3(1024, 768), (0, 0, 1024, 768))
+        self.assertEqual(box_4_3(1280, 1024), (0, 32, 1280, 960))
+
+    def test_no_window_no_effect(self):
+        from ..client.screen_warp import ScreenWarp, UPSIDE_DOWN
+        self.assertFalse(ScreenWarp(UPSIDE_DOWN, lambda: 0).apply())
+
+    def test_new_traps_exist(self):
+        from ..items import item_table
+        from ..client.game_bridge import FUN_TRAPS
+        for name in ("Upside Down Trap", "1996 Trap", "Black and White Trap"):
+            self.assertIn(name, item_table)
+            self.assertIn(name, FUN_TRAPS)
+
+    def test_room_effect_suspends_while_behind(self):
+        from ..client.screen_colour import RoomEffect
+        calls = []
+
+        class E:
+            def apply(self):
+                calls.append("apply"); return True
+            def suspend(self): calls.append("suspend")
+            def resume(self): calls.append("resume")
+            def remove(self): calls.append("remove")
+        front = [100]
+        r = RoomEffect("x", E(), lambda: front[0], lambda: 0.0)
+        r.start(0x106)
+        front[0] = 5
+        r.tick(0x106, 100)
+        r.tick(0x106, 100)
+        front[0] = 100
+        r.tick(0x106, 100)
+        r.tick(0x105, 100)
+        self.assertEqual(calls, ["apply", "suspend", "resume", "remove"])
+
+
+class OverlayTrapTests(unittest.TestCase):
+    """2026-12-16 (TessarionAM): Mirror, and substitutes on PCs where a screen trap can't play.
+    (Camera Crack and Blood Drip were dropped the same day.)"""
+
+    def test_dropped_traps_gone(self):
+        from ..items import item_table
+        for name in ("Camera Crack Trap", "Blood Drip Trap"):
+            self.assertNotIn(name, item_table)
+
+    def test_screen_warp_needs_new_windows(self):
+        import sys
+        from ..client import screen_warp
+        if sys.platform != "win32":
+            self.assertFalse(screen_warp.supported())
+
+    def test_substitute_is_played(self):
+        from ..client import RE1HDClient as c
+        notices, played = [], []
+
+        class Effect:
+            def __init__(self, ok):
+                self.ok, self.on_end = ok, None
+
+            def start(self, room):
+                played.append(self.ok)
+                return self.ok
+
+        class Bridge:
+            current_room = 0x106
+
+        class Ctx:
+            room_effects = {"Mirror Trap": Effect(False), "Black and White Trap": Effect(True)}
+            bridge = Bridge()
+        Ctx.bridge.notices = notices
+        Ctx.bridge.fun_done = []
+        c.substitute_screen_trap(Ctx, "Mirror Trap", "Bob")
+        self.assertEqual(played, [True])
+        self.assertEqual(notices, [])                       # nothing while it plays
+        Ctx.room_effects["Black and White Trap"].on_end()   # the next room
+        self.assertIn("That was Bob's Black and White Trap.", notices[-1][0])
+        self.assertNotIn("PC", notices[-1][0])                         # never blame the player's PC
+        self.assertEqual(Ctx.bridge.fun_done[-1][1:], ("Mirror Trap", "Black and White Trap"))
+
+
+class TestTrapCommandTests(unittest.TestCase):
+    """2026-12-16: /testtrap reaches every trap, including the new screen traps."""
+
+    def test_every_new_trap_is_listed(self):
+        from ..client.game_bridge import EFFECT_ITEMS
+        from ..client.RE1HDClient import SCREEN_TRAPS
+        for name in SCREEN_TRAPS + ("Infinite Ammo (60s)", "Critical Damage Trap"):
+            self.assertIn(name, EFFECT_ITEMS)
+
+    def test_prefixes_are_unique(self):
+        from ..client.game_bridge import EFFECT_ITEMS
+        for short in ("1996", "mirror", "upside", "black"):
+            self.assertEqual(len([n for n in EFFECT_ITEMS if n.lower().startswith(short)]), 1, short)
+
+
+
+class FunTrapMessageTimingTests(unittest.TestCase):
+    """2026-12-16 (TessarionAM): a screen trap's message comes when it ends, not while it plays."""
+
+    def test_message_at_the_end(self):
+        from ..client import RE1HDClient as c
+        from ..client.screen_colour import RoomEffect
+
+        class E:
+            def apply(self): return True
+            def suspend(self): pass
+            def resume(self): pass
+            def remove(self): pass
+
+        class Bridge:
+            current_room = 0x106
+        effect = RoomEffect("Upside Down Trap", E(), lambda: 0, lambda: 0.0)
+
+        class Ctx:
+            room_effects = {"Upside Down Trap": effect}
+            bridge = Bridge()
+        Ctx.bridge.notices, Ctx.bridge.fun_done = [], []
+        self.assertTrue(c.play_screen_trap(Ctx, "Upside Down Trap", "Bob"))
+        self.assertEqual(Ctx.bridge.notices, [])
+        effect.tick(0x105, 0)
+        self.assertIn("That was Bob's Upside Down Trap.", Ctx.bridge.notices[0][0])
+        self.assertEqual(Ctx.bridge.fun_done[0][1:], ("Upside Down Trap", None))
+
+
+
+class HeldLineRenameTests(unittest.TestCase):
+    """2026-12-16: a substituted trap's "sent you" line names the trap that really played."""
+
+    def test_renamed(self):
+        from ..client.held_traps import HeldTraps
+        out = []
+        h = HeldTraps(lambda a: "Mirror Trap", out.append)
+        args = {"type": "ItemSend", "item": [500, 1, 2, 0], "data": [{"type": "item_id", "text": "500"}]}
+        h.hold(args, now=0)
+        h.release("Mirror Trap", 777)
+        self.assertEqual(out[0]["item"][0], 777)
+        self.assertEqual(out[0]["data"][0]["text"], "777")
+        self.assertEqual(args["item"][0], 500)                           # the original is untouched
+
+
+class TrapPacingTests(unittest.TestCase):
+    """2026-12-16 (TessarionAM): traps queue; a room trap plays on entering a new room, the rest
+    at least TRAP_GAP apart; other items keep arriving while traps wait."""
+    def setUp(self):
+        self.t = TrapAndDeathLinkTests()
+        self.t.setUp()
+
+    def test_second_trap_waits_for_the_gap(self):
+        t = self.t
+        t.jill(960)
+        b = t.bridge()
+        b.tick([t.trap("Damage Trap"), t.trap("Damage Trap", 1)])
+        b.tick([t.trap("Damage Trap"), t.trap("Damage Trap", 1)])
+        self.assertEqual(len(b.state.trap_queue), 1)
+        b.last_trap_at -= 11
+        b.tick([t.trap("Damage Trap"), t.trap("Damage Trap", 1)])
+        self.assertEqual(b.state.trap_queue, [])
+
+    def test_room_trap_waits_for_a_new_room(self):
+        t = self.t
+        t.jill()
+        b = t.bridge()
+        rec = [t.trap("Upside Down Trap"), t.trap("Mirror Trap", 1)]
+        for _ in range(3):
+            b.tick(rec)
+        b.room_since -= 5
+        b.tick(rec)
+        self.assertEqual([n for n, _ in b.fun_requests], ["Upside Down Trap"])
+        b.last_trap_at = 0.0
+        b.room_since -= 5
+        b.tick(rec)                              # same room: the Mirror Trap keeps waiting
+        self.assertEqual(len(b.state.trap_queue), 1)
+
+
+class StarsEmblemTests(unittest.TestCase):
+    def test_messages(self):
+        from ..client.RE1HDClient import emblem_message
+        self.assertEqual(emblem_message(3, 12, "Fuse Unit"), "Stars Emblem 3/12: (9 more for the Fuse Unit)")
+        self.assertIn("earned the Fuse Unit", emblem_message(12, 12, "Fuse Unit"))
+        self.assertIn("earned the Fuse Unit", emblem_message(12, 12, "Fuse Unit"))
+
+    def test_reward_follows_the_completing_emblem(self):
+        from types import SimpleNamespace
+        from ..client.RE1HDClient import RE1HDContext
+        from ..items import item_table
+        net = lambda name: SimpleNamespace(item=item_table[name].code, player=2, location=5)
+        ctx = SimpleNamespace(items_received=[net("Stars Emblem"), net("Green Herb"), net("Stars Emblem"),
+                                              net("Shotgun Shells")],
+                              item_names=SimpleNamespace(lookup_in_game=lambda c: {d.code: n for n, d in item_table.items()}[c]),
+                              player_names={2: "Friend"}, seed_name="s", slot=1,
+                              stars={"reward": "Fuse Unit", "required": 2, "total": 5})
+        out = RE1HDContext.incoming(ctx)
+        self.assertEqual([i.label.split(" from ")[0] for i in out],
+                         ["Stars Emblem", "Green Herb", "Stars Emblem", "Fuse Unit", "Shotgun Shells"])
+        self.assertEqual([i.index for i in out], list(range(5)))
+        self.assertEqual(out[3].game_id, item_table["Fuse Unit"].game_id)
+
+
+class HeliportLiftWarningTests(BridgeTest):
+    """2026-12-16 20:37 (TessarionAM): warn in the Passage to Heliport without the Signal Rockets."""
+    def enter(self, b):
+        struct.pack_into("<ii", self.game.mem, FLAGS + hv.CURRENT_ROOM_OFFSET, 5, 0x01)
+        b.tick([])
+        return [n for n in b.notices if "Heliport lift" in str(n)]
+
+    def test_warns_without_rockets_once_per_visit(self):
+        b = self.bridge()
+        b.tick([])
+        self.assertEqual(len(self.enter(b)), 1)
+        b.tick([])
+        self.assertEqual(len([n for n in b.notices if "Heliport lift" in str(n)]), 1)
+
+    def test_quiet_with_rockets(self):
+        self.game.set_slot(3, 106, 1)
+        b = self.bridge()
+        b.tick([])
+        self.assertEqual(self.enter(b), [])
+
+
+class FakeItemWordingTests(BridgeTest):
+    """2026-12-16 20:26 (TessarionAM): his own Fake Item Trap read "REHD sent you" in the received
+    colour; it must read like the real line - "You found your X." when it's his own."""
+    def notice(self, sender):
+        b = self.bridge()
+        b.own_name = "REHD"
+        b._fun_trap("Fake Item Trap", sender)
+        return b.notices[0]
+
+    def test_own_trap_reads_found(self):
+        parts, kind = self.notice("REHD")
+        self.assertEqual(kind, "found")
+        self.assertEqual(parts[0][0], "You found your ")
+
+    def test_other_players_trap_reads_sent_you(self):
+        parts, kind = self.notice("Friend")
+        self.assertEqual(kind, "received")
+        self.assertEqual(parts[0][0], "Friend sent you ")
+
+
+class StoryHandoverTests(BridgeTest):
+    """2026-12-17 (TessarionAM: duplicate Lock Pick and Master Key): the scene's item arrives after
+    WAIT_FOR_VANILLA; it's still taken back, from the hidden Lock Pick slot too."""
+    def test_lock_pick_taken_back_after_a_long_scene(self):
+        b = self.bridge()
+        b.tick([])
+        self.game.flag("Main Hall - Lock Pick (Barry)")
+        b.tick([])
+        b.pending_removals = [(n, before, d, t - 20) for n, before, d, t in b.pending_removals]
+        self.game.set_slot(2, 25, 3)                 # something else moves meanwhile
+        self.game.set_slot(8, 43, 1)                 # Barry's Lock Pick lands in the hidden slot
+        b.tick([])
+        self.assertEqual(self.game.slot(8), (0, 0))
+        self.assertEqual(self.game.slot(2), (25, 3))
+
+    def test_extra_lock_pick_in_the_box_is_removed(self):
+        self.game.set_slot(8, 43, 1)                 # one in the hidden slot (Barry's, kept)
+        self.game.set_box(13, 43, 1)                 # and the one received
+        struct.pack_into("<ii", self.game.mem, FLAGS + hv.CURRENT_ROOM_OFFSET, 1, 6)
+        b = self.bridge()
+        rec = items((43, "Lock Pick from Friend"))
+        b.tick(rec)
+        b.state.delivered = len(rec)
+        b.tick(rec)
+        b.excess_seen = {k: v - 5 for k, v in b.excess_seen.items()}
+        b.tick(rec)
+        held = [self.game.slot(i)[0] for i in range(9)].count(43) + [self.game.box(i)[0] for i in range(254)].count(43)
+        self.assertEqual(held, 1)
+
+
+class ShortcutSeenTests(BridgeTest):
+    def test_cabin_unlocks_on_being_seen_there(self):
+        """2026-12-17: the Cabin shortcut never unlocked (its visited flag goes off again)."""
+        b = self.bridge()
+        b.tick([])
+        struct.pack_into("<ii", self.game.mem, FLAGS + hv.CURRENT_ROOM_OFFSET, 3, 0x14)
+        b.tick([])
+        self.assertIn(0x314, b.state.rooms_seen)
+        self.assertIn("Cabin", b.shortcuts_unlocked)
+
+
+class PoisonHoldTests(BridgeTest):
+    def test_poison_waits_for_a_blue_herb(self):
+        TrapAndDeathLinkTests.jill(self)
+        b = self.bridge()
+        b.blue_herb_in_logic = False
+        rec = [Incoming(0, None, "Poison Trap from Bob", trap="Poison Trap")]
+        b.tick(rec)
+        b.tick(rec)
+        self.assertEqual([e["trap"] for e in b.state.trap_queue], ["Poison Trap"])
+        self.game.set_box(5, 36, 1)                  # a Blue Herb in the box
+        b.last_trap_at = 0.0
+        b.tick(rec)
+        self.assertEqual(b.state.trap_queue, [])
+
+
+class OverlayWrapTests(unittest.TestCase):
+    def test_long_lines_wrap_at_spaces(self):
+        from ..client.overlay import wrap_parts
+        rows = wrap_parts([("one two three four", None)], lambda t: 10 * len(t), width=100)
+        self.assertEqual(["".join(p for p, _c in r).strip() for r in rows], ["one two", "three four"])
+
+    def test_colours_survive_wrapping(self):
+        from ..client.overlay import wrap_parts
+        rows = wrap_parts([("Friend sent you ", None), ("Signal Rockets", "#f00"), (".", None)],
+                          lambda t: 10 * len(t), width=200)
+        flat = [p for r in rows for p in r]
+        self.assertTrue(all(c == "#f00" for p, c in flat if "Rockets" in p or "Signal" in p))
+        self.assertEqual("".join(p for p, _c in flat).replace("  ", " "), "Friend sent you Signal Rockets.")
+
+
+class SpareEmblemTests(unittest.TestCase):
+    """2026-12-17 (TessarionAM): a Stars Emblem beyond the ones needed becomes a junk item."""
+    def test_spare_becomes_fixed_junk(self):
+        from types import SimpleNamespace
+        from ..client.RE1HDClient import RE1HDContext, SPARE_EMBLEM_JUNK
+        from ..items import item_table
+        net = lambda name, loc: SimpleNamespace(item=item_table[name].code, player=2, location=loc)
+        ctx = SimpleNamespace(items_received=[net("Stars Emblem", 5), net("Stars Emblem", 6), net("Stars Emblem", 7)],
+                              item_names=SimpleNamespace(lookup_in_game=lambda c: {d.code: n for n, d in item_table.items()}[c]),
+                              player_names={2: "Friend"}, seed_name="s", slot=1,
+                              stars={"reward": "Fuse Unit", "required": 2, "total": 3})
+        out = RE1HDContext.incoming(ctx)
+        self.assertEqual([i.label.split(" from ")[0] for i in out][:3], ["Stars Emblem", "Stars Emblem", "Fuse Unit"])
+        spare = out[3]
+        junk = spare.label.split(" (spare")[0]
+        self.assertIn(junk, SPARE_EMBLEM_JUNK)
+        self.assertEqual(spare.game_id, item_table[junk].game_id)
+        self.assertIsNone(spare.trap)
+        self.assertEqual(RE1HDContext.incoming(ctx)[3].label, spare.label)      # same every time
+
+
+class SpareEmblemLineTests(unittest.TestCase):
+    """2026-12-17 13:25 (TessarionAM): a spare emblem is only announced as its junk item."""
+    def ctx(self, got, required=2):
+        from types import SimpleNamespace
+        from ..items import item_table
+        names = {d.code: n for n, d in item_table.items()}
+        return SimpleNamespace(stars={"reward": "Fuse Unit", "required": required, "total": 5}, slot=1,
+                               items_received=[SimpleNamespace(item=item_table["Stars Emblem"].code)] * got,
+                               item_names=SimpleNamespace(lookup_in_slot=lambda c, s: names[c],
+                                                          lookup_in_game=lambda c: names[c]))
+
+    def args(self):
+        from ..items import item_table
+        return {"type": "ItemSend", "receiving": 1, "item": {"item": item_table["Stars Emblem"].code, "player": 2}}
+
+    def test_spare_line_hidden(self):
+        from ..client.RE1HDClient import RE1HDContext
+        self.assertTrue(RE1HDContext._spare_emblem_line(self.ctx(3), self.args()))
+
+    def test_needed_line_kept(self):
+        from ..client.RE1HDClient import RE1HDContext
+        self.assertFalse(RE1HDContext._spare_emblem_line(self.ctx(2), self.args()))
+
+    def test_junk_line_reads_like_a_received_item(self):
+        from types import SimpleNamespace
+        from ..client.RE1HDClient import RE1HDContext
+        from ..items import item_table
+        net = SimpleNamespace(item=item_table["Stars Emblem"].code, player=2, location=7)
+        c = SimpleNamespace(items_received=[net, net, net], player_names={2: "Friend"}, seed_name="s", slot=1,
+                            item_names=SimpleNamespace(lookup_in_game=lambda code: "Stars Emblem"),
+                            stars={"reward": "Fuse Unit", "required": 2, "total": 3})
+        spare = RE1HDContext.incoming(c)[-1]
+        parts, kind = spare.message
+        self.assertEqual(kind, "received")
+        self.assertEqual(parts[0][0], "Friend sent you ")
+        self.assertNotIn("Emblem", "".join(p for p, _c in parts))

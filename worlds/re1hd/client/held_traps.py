@@ -34,10 +34,13 @@ class HeldTraps:
         self.held.setdefault(name, []).append((time.time() if now is None else now, args))
         return True
 
-    def release(self, name: str) -> None:
+    def release(self, name: str, as_item: Optional[int] = None) -> None:
+        """as_item: the item id the line should show instead - the trap that was really played when
+        another one was substituted (TessarionAM, 2026-12-16: name the trap the game played)."""
         waiting = self.held.get(name)
         if waiting:
-            self.emit(waiting.pop(0)[1])
+            args = waiting.pop(0)[1]
+            self.emit(renamed(args, as_item) if as_item is not None else args)
         else:
             self.credits[name] = self.credits.get(name, 0) + 1
 
@@ -46,3 +49,19 @@ class HeldTraps:
         for name, waiting in self.held.items():
             while waiting and now - waiting[0][0] > HOLD_LIMIT:
                 self.emit(waiting.pop(0)[1])
+
+
+def renamed(args: dict, item_id: int) -> dict:
+    """A copy of an ItemSend PrintJSON that names another item (both the item and its text part)."""
+    import copy
+    out = copy.deepcopy(args)
+    net = out.get("item")
+    old = None
+    if isinstance(net, dict):
+        old, net["item"] = net.get("item"), item_id
+    elif isinstance(net, list) and net:
+        old, net[0] = net[0], item_id
+    for part in out.get("data", []) or []:
+        if isinstance(part, dict) and part.get("type") == "item_id" and str(part.get("text")) == str(old):
+            part["text"] = str(item_id)
+    return out

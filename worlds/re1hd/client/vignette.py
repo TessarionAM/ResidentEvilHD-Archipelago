@@ -1,5 +1,5 @@
 """
-Danger Flash Trap (2026-11-12, TessarionAM): a red glow that is strongest at the screen edges and fades
+Danger flash (2026-11-12, TessarionAM; since 2026-12-16 part of the Critical Damage Trap): a red glow that is strongest at the screen edges and fades
 to fully clear towards the centre, pulsing like Jill's Danger state. No damage.
 
 Drawn with a Windows "layered" window that has a different transparency for every pixel

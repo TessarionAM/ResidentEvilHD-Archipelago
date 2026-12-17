@@ -46,13 +46,13 @@ def generate(options: dict, seed: int):
 
 class LayoutUnitTests(unittest.TestCase):
     def test_counts_and_limits(self):
-        self.assertEqual(dl.limits(dl.MANSION_ONLY), (24, 42))
-        self.assertEqual(dl.limits(dl.REGIONAL), (30, 65))
-        self.assertEqual(dl.resolve_count(dl.REGIONAL, -1), 30)
-        self.assertEqual(dl.resolve_count(dl.REGIONAL, -2), 22)
-        self.assertEqual(dl.resolve_count(dl.REGIONAL, -4), 45)
+        self.assertEqual(dl.limits(dl.MANSION_ONLY), (18, 34))   # 2026-12-17: the Marble Room doors are never locked
+        self.assertEqual(dl.limits(dl.REGIONAL), (24, 56))
+        self.assertEqual(dl.resolve_count(dl.REGIONAL, -1), 24)
+        self.assertEqual(dl.resolve_count(dl.REGIONAL, -2), 18)
+        self.assertEqual(dl.resolve_count(dl.REGIONAL, -4), 36)
         with self.assertRaises(dl.LayoutError):
-            dl.resolve_count(dl.MANSION_ONLY, 43)       # more than the mode supports: an error, never a silent change
+            dl.resolve_count(dl.MANSION_ONLY, 37)       # more than the mode supports: an error, never a silent change
 
     def test_layout_rules(self):
         for mode in (dl.MANSION_ONLY, dl.REGIONAL, dl.FULL):
@@ -135,15 +135,15 @@ class RealSeedTests(unittest.TestCase):
         self.assertEqual(bad, [], f"{options}: failed seeds")
 
     def test_mansion_only(self):
-        for count in ("fewer", "vanilla", "more", "many", 42):
+        for count in ("fewer", "vanilla", "more", "many", 34):
             self.run_batch({"door_lock_randomisation": "mansion_only", "locked_door_count": count}, range(4))
 
     def test_regional(self):
-        for count in ("fewer", "vanilla", "many", 65):
+        for count in ("fewer", "vanilla", "many", 56):
             self.run_batch({"door_lock_randomisation": "regional", "locked_door_count": count}, range(4))
 
     def test_full(self):
-        for count in (0, "vanilla", "many", 65):
+        for count in (0, "vanilla", "many", 56):
             self.run_batch({"door_lock_randomisation": "full", "locked_door_count": count}, range(4))
 
     def test_mansion_escape_goal(self):
@@ -151,9 +151,9 @@ class RealSeedTests(unittest.TestCase):
                         "goal": "mansion_escape"}, range(4))
 
     def test_too_many_is_an_error(self):
-        _mw, problem = generate({"door_lock_randomisation": "mansion_only", "locked_door_count": 60}, 1)
+        _mw, problem = generate({"door_lock_randomisation": "mansion_only", "locked_door_count": 40}, 1)
         self.assertIsNotNone(problem)
-        self.assertIn("at most 42", problem)
+        self.assertIn("at most 34", problem)
 
     def test_disabled_generates_the_same_seed_as_before(self):
         a, _ = generate({}, 77)
@@ -168,4 +168,84 @@ class TestRegionalDefaults(RE1HDTestBase):
 
 
 class TestFullDefaults(RE1HDTestBase):
-    options = {"door_lock_randomisation": "full", "locked_door_count": 60}
+    options = {"door_lock_randomisation": "full", "locked_door_count": 56}
+
+
+class GateWithLockRandomiser(unittest.TestCase):
+    """2026-12-15 (TessarionAM's seed AP_96683019317753602582, unbeatable): with door locks on, the
+    Stone & Metal gate's free Garden Shed -> Roofed Passage entry also made Roofed Passage -> Garden
+    Shed free, so the logic let you into the Courtyard without the object."""
+
+    def test_gate_still_needs_the_object(self):
+        from ..data import DOORS
+        layout = {"11a-11b": {"kind": "open", "sides": {"11a->11b": (0, 0), "11b->11a": (0, 0)}}}
+        doors = dl.effective_doors(layout)
+        into = [d for d in doors if (d[0], d[1]) == ("Roofed Passage", "Garden Shed")]
+        self.assertEqual([tuple(d[2]) for d in into], [("Stone & Metal Object",)])
+        out = [d for d in doors if (d[0], d[1]) == ("Garden Shed", "Roofed Passage")]
+        self.assertEqual([tuple(d[2]) for d in out], [()])
+
+    def test_generated_seeds_never_skip_the_gate(self):
+        from collections import Counter
+        for mode in (1, 2, 3):
+            for seed in range(6):
+                mw, problem = generate({"door_lock_randomisation": mode}, seed)
+                self.assertIsNone(problem)
+                w = mw.worlds[1]
+                rooms = dl.reachable(dl.effective_doors(w.door_layout), Counter(dl._everything()) - Counter(["Stone & Metal Object"]), False)[0]
+                self.assertNotIn("Garden Shed", rooms, (mode, seed))
+
+
+
+class GameOneWayDoorsStayVanilla(unittest.TestCase):
+    """TessarionAM (2026-12-15): Graveyard -> Large Gallery is one-way in the game (only opened from the
+    gallery side); the lock randomiser must not open it, nor any of the game's other one-way doors."""
+
+    def test_never_in_a_layout(self):
+        one_way = {"101-214", "10b-117", "202-214", "204-207", "213-214", "21b-21c"}
+        for mode in (dl.MANSION_ONLY, dl.REGIONAL, dl.FULL):
+            self.assertFalse(one_way & set(dl.candidate_doors(mode)), mode)
+            for seed in range(5):
+                mw, problem = generate({"door_lock_randomisation": mode}, seed)
+                self.assertIsNone(problem)
+                self.assertFalse(one_way & set(mw.worlds[1].door_layout), (mode, seed))
+
+    def test_graveyard_to_large_gallery_stays_closed(self):
+        from collections import Counter
+        for mode in (dl.MANSION_ONLY, dl.REGIONAL, dl.FULL):
+            for seed in range(5):
+                mw, _p = generate({"door_lock_randomisation": mode}, seed)
+                doors = dl.effective_doors(mw.worlds[1].door_layout)
+                self.assertFalse([d for d in doors if (d[0], d[1]) == ("Graveyard", "Large Gallery")], (mode, seed))
+
+
+
+class OneWayLinksStayOneWay(unittest.TestCase):
+    """2026-12-15 audit: under any lock layout, no one-way link of the world is made two-way
+    (Aqua Ring Entry -> Storage stays impossible; its barrier isn't a lock the client writes)."""
+
+    def test_no_reverse_direction_appears(self):
+        one_way = {(a, b) for a, b, _r, o in DOORS if o}
+        two_way = {(a, b) for a, b, _r, o in DOORS if not o} | {(b, a) for a, b, _r, o in DOORS if not o}
+        for mode in (dl.MANSION_ONLY, dl.REGIONAL, dl.FULL):
+            for seed in range(6):
+                mw, problem = generate({"door_lock_randomisation": mode}, seed)
+                self.assertIsNone(problem)
+                for x, y, _req, _o in dl.effective_doors(mw.worlds[1].door_layout):
+                    if (x, y) not in one_way and (x, y) not in two_way:
+                        self.fail(f"{x} -> {y} appeared ({mode}, {seed})")
+
+
+class AquaRingExitNeverLocked(unittest.TestCase):
+    """TessarionAM's seed (2026-12-15): Aqua Ring Storage -> Entry is the only way out after the
+    drain, so the lock randomiser never touches it, and the client ignores it in older seeds."""
+
+    def test_not_a_candidate(self):
+        for mode in (dl.MANSION_ONLY, dl.REGIONAL, dl.FULL):
+            self.assertNotIn("40d-410", dl.candidate_doors(mode))
+
+    def test_client_ignores_it(self):
+        from ..client.game_bridge import GameBridge
+        b = GameBridge.__new__(GameBridge)
+        GameBridge.set_door_locks(b, {"40d-410": {"sides": {"40d->410": [21, 241], "410->40d": [22, 241]}}}, {})
+        self.assertEqual(b.lock_sides, {})

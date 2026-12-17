@@ -15,7 +15,9 @@ from BaseClasses import Item, ItemClassification, Region, Tutorial
 from worlds.AutoWorld import WebWorld, World
 from worlds.LauncherComponents import Component, Type, components, launch as launch_component
 
-from .data import BOSSES, BOSS_RUSH_ITEM, BOSS_RUSH_LOCATION, BOX_ROOMS, DIRECT_ITEMS, DOORS, EITHER_ROOM, EVENTS, EVENT_NAMES, KEEP_VANILLA, MISSABLE, MISSABLE_POOL_ITEMS, FINAL_REQUIRES, FINAL_ROOM, GOAL_ROOM, ROOMS, START
+from .data import box_gate_for, box_rooms_of
+from .data import GUN, GUNS
+from .data import BOSSES, BOSS_RUSH_ITEM, BOSS_RUSH_LOCATION, DIRECT_ITEMS, DOORS, EITHER_ROOM, EVENTS, EVENT_NAMES, KEEP_VANILLA, MISSABLE, MISSABLE_POOL_ITEMS, FINAL_REQUIRES, FINAL_ROOM, GOAL_ROOM, ROOMS, START
 from .data import GATE_SIDE_STARTS, START_ROOM_MISSABLE, START_ROOMS_ALL, START_ROOMS_MANSION
 from .data import FLAMETHROWER_LOCATIONS
 from .game_data import DELIVERY_QUANTITY, DETECTED_PICKUPS, ROOM_NUMBERS, START_BOX_RIBBONS
@@ -24,8 +26,8 @@ from .locations import BOSS_RUSH_LOCATION_ID, RE1HDLocation, all_location_ids, e
 from .options import NOT_YET_IMPLEMENTED, OPTION_GROUPS, RE1HDOptions
 from . import door_locks, door_shuffle
 
-WORLD_VERSION = "0.9.33"
-LOCK_REROLLS = 12         # door randomiser: lock layouts tried before giving up
+WORLD_VERSION = "0.9.35"
+LOCK_REROLLS = 40         # door randomiser: lock layouts tried before giving up (12 -> 40 on 2026-12-15: the game's one-way doors stay vanilla now, so fewer lock layouts can be joined up)
 # random_start_room: a start needs at least this many locations reachable with nothing (sphere 0).
 # 2026-11-15: a door-randomiser seed starting in the East Wing Storeroom had 1 and Archipelago's
 # fill failed although our simulated fill had passed (it fails 3 times in 20 there); the plain
@@ -43,13 +45,23 @@ FINAL_VICTORY_LOCATION = "Escape on the Helicopter"
 START_GUNS = ("Handgun", "Shotgun", "Grenade Launcher", "Magnum")
 START_ITEM_CHOICES = ("Handgun", "Combat Knife", "Shotgun", "Grenade Launcher", "Magnum",
                       "First Aid Spray", "Green Herb", "Blue Herb", "Handgun Magazine", "Shotgun Shells")
+START_WEAPONS = frozenset({"Handgun", "Combat Knife", "Shotgun", "Grenade Launcher", "Magnum"})
 # Junk weights (TessarionAM, 2026-11-11: e.g. handgun ammo more common than magnum ammo).
-FILLER_WEIGHTS = {"Handgun Magazine": 25, "Green Herb": 20, "Shotgun Shells": 14, "Red Herb": 8,
-                  "Blue Herb": 8, "First Aid Spray": 6, "Grenade Shells": 6, "Acid Shells": 4,
-                  "Incendiary Shells": 4, "Magnum Rounds": 5}
+# 2026-12-15 (TessarionAM): Magnum Rounds, Grenade, Acid and Incendiary Shells each -2; Green Herb +5,
+# First Aid Spray +3. The weights add up to 100, so each is the % chance per junk item.
+FILLER_WEIGHTS = {"Handgun Magazine": 25, "Green Herb": 25, "Shotgun Shells": 14, "Red Herb": 8,
+                  "Blue Herb": 8, "First Aid Spray": 9, "Grenade Shells": 4, "Acid Shells": 2,
+                  "Incendiary Shells": 2, "Magnum Rounds": 3}
 FILLER_ITEMS = ("Green Herb", "Red Herb", "Blue Herb", "First Aid Spray", "Handgun Magazine",
                 "Shotgun Shells", "Magnum Rounds", "Grenade Shells", "Acid Shells", "Incendiary Shells")
 VICTORY_ITEM = "Victory"
+# Stars Emblems (TessarionAM, 2026-12-16): enough of them give this world's copy of the reward item,
+# which comes out of the pool. Its vanilla spot (must be a check, or the mode is turned off).
+EMBLEM = "Stars Emblem"
+EMBLEM_REWARD_LOCATION = "Stars Emblems Collected"
+EMBLEM_REWARDS = {1: ("Fuse Unit", "Passage to Heliport - Fuse Unit"),               # complete_game
+                  0: ("Stone & Metal Object", "Crypt - Stone & Metal Object")}    # mansion_escape
+EMBLEM_MINIMUM = 5            # TessarionAM, 2026-12-16
 
 log = logging.getLogger("RE1HD")
 
@@ -79,6 +91,9 @@ def _rule(requires: Iterable[str], player: int, box_gate: bool = False, direct=D
         return None
     if box_gate and any(r not in direct and r not in EVENT_NAMES for r in requires):
         requires = requires + (BOX_ACCESS,)
+    if GUN in requires:                                  # "A Gun": any one of GUNS
+        others = tuple(r for r in requires if r != GUN)
+        return lambda state: state.has_all(others, player) and state.has_any(GUNS, player)
     return lambda state: state.has_all(requires, player)
 
 
@@ -110,12 +125,33 @@ class RE1HDWorld(World):
 
     def generate_early(self) -> None:
         self.extra_checks_made = 0
+        # 0.9.33 option names: a value changed from its default carries over to the new option
+        o = self.options
+        if o.random_start_guaranteed_gun.value != o.random_start_guaranteed_gun.default:
+            o.random_start_guaranteed_weapon.value = o.random_start_guaranteed_gun.value
+        if o.danger_flash_trap_weight.value != o.danger_flash_trap_weight.default:
+            o.black_and_white_trap_weight.value = o.danger_flash_trap_weight.value
+        if self.options.ammo_amounts.value == self.options.ammo_amounts.option_custom:
+            from Options import OptionError
+            from .options import CustomAmmoAmounts
+            bad = CustomAmmoAmounts.problems(self.options.custom_ammo_amounts.value)
+            if bad:
+                raise OptionError(f"{self.player_name} ({self.game}): custom_ammo_amounts: " + "; ".join(bad))
         # Starting item box (TessarionAM, 2026-11-11): the First Aid Spray becomes a random item, the
         # 3 Ink Ribbons become 99 - or another random item when autosave is on.
         spray = self.get_filler_item_name()
         ribbon = self.get_filler_item_name() if self.options.autosave.value else None
         as_box = lambda name: [item_table[name].game_id, DELIVERY_QUANTITY.get(item_table[name].game_id, 1)]
         self.start_box = [as_box(spray), as_box(ribbon) if ribbon else [68, START_BOX_RIBBONS]]
+        # Stars Emblems (2026-12-16)
+        self.emblem_reward, self.emblems_total, self.emblems_required = None, 0, 0
+        if self.options.stars_emblems.value:
+            reward, spot = EMBLEM_REWARDS[self.options.goal.value]
+            if self.is_check(spot):
+                self.emblem_reward = reward
+            else:
+                log.warning("%s: stars_emblems is off - the %s spot isn't a check with these options.",
+                            self.player_name, reward)
         # Boss Rush (2026-11-14) locks the Signal Rockets, so it only means something with the
         # helicopter ending.
         self.boss_rush = bool(self.options.boss_rush.value)
@@ -167,8 +203,7 @@ class RE1HDWorld(World):
         items, locs = door_locks.simple_progression()
         locs = [loc for loc in locs if loc[0] not in self.missable]
         goal = self.options.goal.value == self.options.goal.option_complete_game
-        box_gate = (self.options.received_item_destination.value
-                    == self.options.received_item_destination.option_item_box)
+        box_gate = self._box_gate()
         everything = self.options.accessibility.value != self.options.accessibility.option_minimal
         return items, locs, goal, box_gate, everything
 
@@ -246,8 +281,21 @@ class RE1HDWorld(World):
                 raise OptionError(f"{self.player_name} ({self.game}): {exc}") from exc
 
     def _rule(self, requires):
-        box_gate = self.options.received_item_destination.value == self.options.received_item_destination.option_item_box
-        return _rule(requires, self.player, box_gate, DIRECT_ITEMS)
+        return _rule(self._gun_free(requires), self.player, bool(self._box_gate()), DIRECT_ITEMS)
+
+    def _gun_free(self, requires):
+        """Without random_starting_inventory Jill starts with her own Handgun (not an item in the
+        multiworld), so "a gun" is always met. The door/lock checks don't get this, which only
+        makes them stricter."""
+        if not self.options.random_starting_inventory.value:
+            return tuple(r for r in requires if r != GUN)
+        return tuple(requires)
+
+    def _box_gate(self):
+        """False, or the rooms where received items can be taken out of the item box
+        (data.box_gate_for: real boxes, plus typewriter rooms with item_box_anywhere: save_rooms)."""
+        dest = self.options.received_item_destination
+        return box_gate_for(dest.value == dest.option_item_box, self.options.item_box_anywhere.value)
 
     def create_regions(self) -> None:
         menu = Region("Menu", self.player, self.multiworld)
@@ -329,12 +377,22 @@ class RE1HDWorld(World):
                 regions[room].locations.append(ev)
             loc = RE1HDLocation(self.player, BOSS_RUSH_LOCATION, BOSS_RUSH_LOCATION_ID, menu)
             names, player = [b[0] for b in BOSSES], self.player
-            loc.access_rule = lambda state, names=names, player=player: state.has_all(names, player)
+            gun = GUN in self._gun_free((GUN,))
+            loc.access_rule = lambda state, names=names, player=player, gun=gun: (
+                state.has_all(names, player) and (not gun or state.has_any(GUNS, player)))
             loc.place_locked_item(self.create_item(BOSS_RUSH_ITEM))
             menu.locations.append(loc)
 
+        # Stars Emblems: an event holding the reward item (counted by name, so every rule that asks
+        # for the Fuse Unit / Stone & Metal Object is met by it). The client gives the real item.
+        if self.emblem_reward:
+            ev = RE1HDLocation(self.player, EMBLEM_REWARD_LOCATION, None, menu)
+            ev.place_locked_item(Item(self.emblem_reward, ItemClassification.progression, None, self.player))
+            ev.access_rule = lambda state, w=self: state.has(EMBLEM, w.player, w.emblems_required)
+            menu.locations.append(ev)
+
         # Reaching any item box gives "Item Box Access" (received items are waiting there).
-        for room in BOX_ROOMS:
+        for room in sorted(box_rooms_of(self._box_gate())):
             box = RE1HDLocation(self.player, f"{room} - Item Box", None, regions[room])
             box.place_locked_item(Item(BOX_ACCESS, ItemClassification.progression, None, self.player))
             regions[room].locations.append(box)
@@ -423,15 +481,30 @@ class RE1HDWorld(World):
             for weapon in ("Handgun", "Combat Knife"):
                 if not swap_junk(weapon):
                     self.multiworld.push_precollected(self.create_item(weapon))
-            if self.options.random_start_guaranteed_gun.value:
+            if self.options.random_start_guaranteed_weapon.value:
                 # Seed test 3 started with a First Aid Spray + Handgun Magazine: nothing to fight with.
-                first = self.random.choice(START_GUNS)
+                # 2026-12-16 (TessarionAM): a weapon, so the knife counts too.
+                first = self.random.choice(START_GUNS + ("Combat Knife",))
                 second = self.random.choice([c for c in START_ITEM_CHOICES if c != first])
                 picks = [first, second]
             else:
                 picks = self.random.sample(START_ITEM_CHOICES, 2)
+            # a weapon Jill already keeps (no junk to swap it for) isn't picked a second time
+            kept = {i.name for i in self.multiworld.precollected_items[self.player]}
+            if kept & set(picks) & START_WEAPONS:
+                spare = [c for c in START_ITEM_CHOICES if c not in START_WEAPONS and c not in picks]
+                picks = [p if p not in kept or p not in START_WEAPONS else self.random.choice(spare) for p in picks]
             for name in picks:
                 self.multiworld.push_precollected(self.create_item(name))
+                # 0.9.35 (players' report, 2026-12-15: duplicate weapons): a starting weapon is the
+                # pool's copy, not an extra one - otherwise a Magnum start also finds a second
+                # Magnum later. Its place in the pool becomes junk. Supplies can repeat freely.
+                if name in START_WEAPONS:
+                    copy = next((i for i, it in enumerate(pool) if it.name == name), None)
+                    if copy is not None:
+                        pool[copy] = self.create_item(self.get_filler_item_name())
+        if self.emblem_reward:
+            self._add_emblems(pool)
         # Traps replace a share of the junk (after everything else, so they count all junk).
         traps = self.options.trap_percentage.value
         o = self.options
@@ -448,14 +521,30 @@ class RE1HDWorld(World):
                             "Fake Death Link Trap": o.fake_death_link_trap_weight.value,
                             "Window Shake Trap": o.window_shake_trap_weight.value,
                             "Self-Destruct Trap": o.self_destruct_trap_weight.value,
-                            "Danger Flash Trap": o.danger_flash_trap_weight.value,
-                            "Wrong Door Trap": o.wrong_door_trap_weight.value},
+                            "Black and White Trap": o.black_and_white_trap_weight.value,
+                            "Wrong Door Trap": o.wrong_door_trap_weight.value,
+                            "Upside Down Trap": o.upside_down_trap_weight.value,
+                            "1996 Trap": o.retro_1996_trap_weight.value,
+                            "Mirror Trap": o.mirror_trap_weight.value},
                            limits={"Fake Crash Trap": 1})
         # Special items (2026-11-12) take a share of the junk that's left after the traps.
         self._replace_junk(pool, o.special_item_percentage.value,
-                           {"Infinite Ammo (20s)": o.infinite_ammo_weight.value,
+                           {"Infinite Ammo (60s)": o.infinite_ammo_weight.value,
                             "Defence Bundle": o.defence_bundle_weight.value})
         self.multiworld.itempool += pool
+
+    def _add_emblems(self, pool) -> None:
+        """Stars Emblems: the reward's pool copy becomes junk, then stars_emblems_percentage % of
+        the junk (at least EMBLEM_MINIMUM) becomes emblems. Before the traps, so they count all junk."""
+        import math
+        copy = next(i for i, it in enumerate(pool) if it.name == self.emblem_reward)
+        pool[copy] = self.create_item(self.get_filler_item_name())
+        junk = [i for i, it in enumerate(pool) if it.name in FILLER_ITEMS]
+        total = min(len(junk), max(EMBLEM_MINIMUM, len(junk) * self.options.stars_emblems_percentage.value // 100))
+        for i in self.random.sample(junk, total):
+            pool[i] = self.create_item(EMBLEM)
+        self.emblems_total = total
+        self.emblems_required = max(1, math.ceil(total * self.options.stars_emblems_required.value / 100))
 
     def _replace_junk(self, pool, percent: int, weights: Dict[str, int],
                       limits: Dict[str, int] = None) -> None:
@@ -479,6 +568,9 @@ class RE1HDWorld(World):
     def write_spoiler_header(self, spoiler_handle) -> None:
         if self.options.random_start_room.value:
             spoiler_handle.write(f"Start Room ({self.player_name}): {self.start_room}\n")
+        if self.emblem_reward:
+            spoiler_handle.write(f"Stars Emblems ({self.player_name}): {self.emblems_required} of "
+                                 f"{self.emblems_total} give the {self.emblem_reward}\n")
 
     def set_rules(self) -> None:
         self.multiworld.completion_condition[self.player] = lambda state: state.has(VICTORY_ITEM, self.player)
@@ -491,12 +583,15 @@ class RE1HDWorld(World):
     def fill_slot_data(self) -> Dict[str, Any]:
         return {
             "world_version": WORLD_VERSION,
+            # ammo_amounts: custom (0.9.35): {game id: [lowest, highest]}
+            "ammo_custom": ({str(item_table[n].game_id): list(v) for n, v in self.options.custom_ammo_amounts.value.items()}
+                            if self.options.ammo_amounts.value == self.options.ammo_amounts.option_custom else {}),
             **self.options.as_dict("character", "difficulty", "goal", "item_pickups",
                                    "only_detected_pickups", "map_checks", "first_room_entries",
                                    "received_item_destination", "start_with_sword_key",
                                    "random_starting_inventory",
                                    "damage_trap_amount", "damage_trap_can_kill", "death_link",
-                                   "death_link_effect", "door_skip", "autosave", "autosave_slot", "autoload_after_death", "item_box_auto_sort", "key_map_shortcuts", "item_box_anywhere", "item_box_button", "game_resolution",
+                                   "death_link_effect", "door_skip", "autosave", "autosave_slot", "autoload_after_death", "item_box_auto_sort", "key_map_shortcuts", "item_box_anywhere", "item_box_button", "game_resolution", "ammo_amounts",
                                    "borderless_fullscreen"),
             "start_box": self.start_box,
             "door_lock_randomisation": self.options.door_lock_randomisation.value,
@@ -511,4 +606,12 @@ class RE1HDWorld(World):
             # beyond the Stone & Metal gate: the client keeps the gate open from the start
             # (data.GATE_SIDE_STARTS)
             "gate_open": int(self.start_room in GATE_SIDE_STARTS),
+            # Stars Emblems: the client gives the reward once it has received `required` emblems
+            # Poison Traps wait until a Blue Herb is in logic (TessarionAM, 2026-12-17): this world's
+            # checks that hold one of this player's Blue Herbs
+            "blue_herb_spots": sorted(loc.name for loc in self.multiworld.get_locations(self.player)
+                                      if loc.item is not None and loc.item.name == "Blue Herb"
+                                      and loc.item.player == self.player and loc.address is not None),
+            "stars_emblems": ({"reward": self.emblem_reward, "required": self.emblems_required,
+                               "total": self.emblems_total} if self.emblem_reward else {}),
         }

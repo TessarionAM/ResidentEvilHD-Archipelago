@@ -52,9 +52,10 @@ from .hd_delivery import (EMPTY, SLOT, DeliveryError, InventoryFull, Journal, de
 from .hd_pickups import GUARDED_SLOTS, parse_slots, plan_removal, player_put_back
 from .pc_process import ProcessConnection, ProcessError
 from .pickup_mapper import LearnedFile, PickupMapper, virtual_slots
+from ..game_data import ammo_amount
 from ..game_data import (AMMO_IDS, DEFENCE_BUNDLE, DEFENCE_BUNDLE_CONTENTS, GUN_CAPACITY,
                          INFINITE_AMMO_SECONDS, DETECTED_PICKUPS, DIRECT_INVENTORY_ITEMS, EQUIPPED_SLOT_OFFSET, HIDDEN_SLOT_ITEMS,
-                         SAVE_MARKER_SLOT, SEED_TAG_SLOT, START_BOX_RIBBONS, START_ROOM_NUMBER, STACK_LIMITS,
+                         SAVE_MARKER_SLOT, SEED_TAG_SLOT, START_ROOM_NUMBER, STACK_LIMITS,
                          VANILLA_BOX_RIBBON, VANILLA_BOX_SPRAY, VANILLA_START, ROOM_NUMBERS, ROOM_VISITED_VERIFIED,
                          delivery_quantity, room_visited_flag)
 
@@ -65,13 +66,28 @@ LOAD_BURST = 3                               # this many pickup flags turning on
 ZONE = (0x2C0, 0x33C)          # where all detected pickup flags live
 VISITED = (0x33C, 0x352)       # the game's saved "room visited" flags (see game_data)
 NO_TAKE_BACK = {130, 9001}     # maps and files (FILE_MARKER): the check counts, nothing is taken back
-# Missable story items (Barry's Magnum 15, Assault Shotgun 13): their checks hold junk and the
-# real item is in the pool. Claude's choice: the client does NOT take the vanilla one back -
-# Barry's gun is part of the Altar choice (give it back or keep it), so removing it from Jill's
-# hands could break that scene. You may end up with two of them; that's harmless.
-NO_TAKE_BACK |= {13, 15}
+# Barry's Magnum (15) and the Assault Shotgun (13) are taken back at pickup like every other check
+# (TessarionAM, 2026-12-16 19:58: the Jessica's Tomb gun is a ground pickup after the scene; the
+# old "leave it alone" choice let him equip it before the slower extra-copy sweep took it).
 # The Rocket Launcher (10) Brad drops is how you beat the Tyrant at the end - never take it back.
 NO_TAKE_BACK |= {10}
+# 0.9.35 (players' report, 2026-12-15: two Barry's Magnums): a safety net behind the normal take-back -
+# any copy beyond the ones the multiworld sent is taken back quietly (_excess_weapon_tick), so you
+# never hold more than you received.
+EXCESS_TAKE_BACK = {15: "Barry's Magnum", 13: "Assault Shotgun",
+                    # 2026-12-17 (TessarionAM: duplicate Lock Pick and Master Key): safety net for
+                    # the story handovers below, the Lock Pick counted in its hidden slot too
+                    43: "Lock Pick", 55: "Master Key"}
+# Story handovers: the check's flag turns on when the scene starts and the item only arrives when it
+# ends - later than WAIT_FOR_VANILLA, even skipped (his log, 2026-12-17: Barry's Lock Pick 09:57:48,
+# Wesker's Master Key 11:50:52, both "no item seen"). Watch these for HANDOVER_WAIT seconds and take
+# back the copy wherever it appears, whatever else moves in the inventory meanwhile.
+SCENE_HANDOVERS = frozenset({"Main Hall - Lock Pick (Barry)", "Main Laboratory - Master Key"})
+HANDOVER_WAIT = 90.0
+# 2026-12-15 (TessarionAM, 11:18): no longer waits until Jill leaves Jessica's Tomb - that let the
+# extra gun be used there. An extra copy is taken back as soon as it has been seen for EXCESS_WAIT
+# seconds with the menu closed, in any room.
+EXCESS_WAIT = 1.0              # s an extra copy must be seen before it's taken (the pickup settles)
 WAIT_FOR_VANILLA = 5.0         # seconds to wait for the vanilla item after its flag
 
 
@@ -82,6 +98,8 @@ class Incoming:
     label: str                 # e.g. "Golden Arrow from TessarionAM"
     starting: bool = False     # starting inventory (start_with_sword_key etc.): straight to Jill
     trap: Optional[str] = None # a name in EFFECT_ITEMS: an effect on Jill, not an item
+    key: str = ""              # game_data.ammo_key: the item's identity (rolls its ammo amount)
+    message: str = ""          # Stars Emblem: the "x of y" line shown once when it arrives
 
 
 # Received "items" that are effects applied once (never re-applied after loading a save): the
@@ -89,15 +107,33 @@ class Incoming:
 # Fun traps (2026-11-12): pranks done on the PC by the client (fun_effects.py / overlay.py).
 FUN_TRAPS = frozenset({"Fake Crash Trap", "To Be Continued Trap", "Fake Item Trap",
                        "Fake Death Link Trap", "Window Shake Trap", "Self-Destruct Trap",
-                       "Danger Flash Trap"})
+                       "Black and White Trap", "Upside Down Trap", "1996 Trap",
+                       "Mirror Trap"})
 SWORD_KEY_ID = 45                              # the Sword Key (inside the Book of Curses)
+TYRANT_KILL = (0x2AE, 1)                       # kill bit: +0x2AE bit 1 (data.BOSSES "Tyrant Defeated")
+BOSS_RED = "#ff4a4a"                           # Boss Rush message: the boss's name
+CRITICAL_FLASH = "Critical Damage Flash"       # client-side effect of the Critical Damage Trap (not an item)
 WRONG_DOOR = "Wrong Door Trap"                 # fun trap handled here (wrong_door.py), not by FUN_TRAPS
 # Key items a Fake Item Trap may pretend to send (never one Jill already received).
 FAKE_ITEM_CHOICES = ("Master Key", "Helmet Key", "Armor Key", "Shield Key", "Book of Curses",
                      "Power Key", "Control Room Key", "Square Crank", "Hexagonal Crank", "Battery",
                      "Magnum", "Gold Emblem", "Golden Arrow", "MO Disk 1", "Fuel Capsule")
+# Shortcut rooms with a story scene still to play on arrival: the jump puts Jill where the scene
+# starts, and the scene then hangs with no control (TessarionAM, 2026-12-16 19:38: +0x249 bit 3 = Barry's
+# lift is down after the ride from the Generator Room; the scene of him going back up clears it - the
+# 11-10 recording, 17:41:52 on / 17:45:37 off). (flag offset, bit) -> message.
+SCENE_PENDING = {"Garbage Compactor Room": ((0x249, 3), "Not yet: Barry's scene in the Garbage Compactor "
+                                            "Room hasn't played. Walk back in through the Winding Underground "
+                                            "Passage door once to see it.")}
+STARS_EMBLEM = "Stars Emblem"                  # counted by the client, no game item (2026-12-16)
+# Trap pacing (TessarionAM, 2026-12-16): traps wait in BridgeState.trap_queue. A room trap plays only
+# when Jill has walked into a new room since the last one (they end when she leaves a room) and that
+# room has settled; every trap is at least TRAP_GAP seconds after the one before.
+ROOM_TRAPS = frozenset({"Black and White Trap", "Upside Down Trap", "1996 Trap", "Mirror Trap"})
+TRAP_GAP = 10.0
+ROOM_SETTLE = 1.5
 EFFECT_ITEMS = frozenset({"Damage Trap", "Poison Trap", "Critical Damage Trap", "Ammo Leak Trap",
-                          "Infinite Ammo (20s)", WRONG_DOOR} | FUN_TRAPS)
+                          "Infinite Ammo (60s)", WRONG_DOOR, STARS_EMBLEM} | FUN_TRAPS)
 
 
 @dataclass
@@ -115,6 +151,8 @@ class BridgeState:
     autosave_made: bool = False        # the client autosaved at least once in this seed (autoload needs it)
     autoload_choice: Optional[bool] = None   # /autoload on|off for this seed; None = the YAML option
     start_room_done: bool = False      # random_start_room: Jill has been moved to the start room
+    trap_queue: List[dict] = field(default_factory=list)     # received traps waiting their turn (pacing)
+    rooms_seen: List[int] = field(default_factory=list)      # shortcut rooms Jill has been seen in
 
 
 class StateFile:
@@ -130,7 +168,8 @@ class StateFile:
                            data.get("box_unseen", []), data.get("wrong_door", {}),
                            data.get("sword_uses_set", False), data.get("shortcut", {}),
                            data.get("door_shuffle", {}), data.get("autosave_made", False),
-                           data.get("autoload_choice"), data.get("start_room_done", False))
+                           data.get("autoload_choice"), data.get("start_room_done", False),
+                           data.get("trap_queue", []), data.get("rooms_seen", []))
 
     def save(self, st: BridgeState):
         tmp = self.path.with_suffix(".tmp")
@@ -140,7 +179,8 @@ class StateFile:
                                    "wrong_door": st.wrong_door, "sword_uses_set": st.sword_uses_set,
                                    "shortcut": st.shortcut, "door_shuffle": st.door_shuffle,
                                    "autosave_made": st.autosave_made, "autoload_choice": st.autoload_choice,
-                                   "start_room_done": st.start_room_done},
+                                   "start_room_done": st.start_room_done, "trap_queue": st.trap_queue,
+                                   "rooms_seen": st.rooms_seen},
                               indent=1), encoding="utf-8")
         tmp.replace(self.path)          # atomic: never a half-written state file
 
@@ -160,6 +200,11 @@ GARBAGE_COMPACTOR_ROOM = 0x316
 BOX_ROOM_NUMBERS = {ROOM_NUMBERS[r] for r in _BOX_ROOMS if ROOM_NUMBERS.get(r)}
 JILL_HELD_WEAPON = 0x15D0     # Jill's held weapon type (item id - 1), 0 = nothing (equip watch)
 JILL_VARIANT = 0x1580         # which column of the weapon tables (0x4FB600; the menu passes it to 0x48D190)
+# Jill's equipped defensive item (code dump 2026-12-15): 0 none, 1 dagger (count at inv +0x5088),
+# 2 / 3 stun gun (battery count at inv +0x508C) - the defence routine 0x6A9E80 picks the count with
+# "type == 1 ? +0x5088 : +0x508C". Set by the game's equip request 0x6AC0D0, cleared by 0x4FB2A0.
+JILL_DEFENSE = 0x15DC
+DEFENSE_STUCK_AFTER = 1.0     # s an equipped item must show a count of 0 before we put it away
 UNARM_TIMEOUT = 20.0          # seconds for the whole menu-style unequip
 # East Wing Stairway doorknob (TessarionAM, test 06, 2026-11-15). The door that breaks is East Wing
 # Stairway (207) <-> Dark Corridor (10a): two trips through it from the stairway, and on the way back
@@ -190,6 +235,12 @@ KNOB_USES_BYTE, KNOB_FIRST_USE, KNOB_SECOND_USE = 0x248, 1 << 3, 1 << 4
 # bit 3 is kept on. An object picked up from a gate the CLIENT opened (bit 3 on, +0x326 bit 1 off)
 # is a free copy and is taken away again. One the player put in themselves is theirs to take.
 SM_GATE_BYTE, SM_GATE_BIT = 0x22D, 1 << 3
+# Aqua Ring Exit (TessarionAM, 2026-12-15): the one-sided door inside the Aqua Ring Entry (unlock
+# flag 44) normally opens only when Jill leaves through Aqua Ring Storage. Draining the water sinks
+# the boxes, so a Key Map shortcut out before that left the Walkway side cut off for good. The client
+# sets the flag as soon as Jill is in the Control Room or Storage (the drain is in the Control Room).
+AQUA_EXIT_FLAG = 44
+AQUA_EXIT_ROOMS = frozenset({0x410, 0x411})       # Aqua Ring Storage, Control Room
 SM_PLACED_BYTE, SM_PLACED_BIT = 0x326, 1 << 1
 SM_TAKEN_BYTE, SM_TAKEN_BIT = 0x304, 1 << 0
 SM_OBJECT_ID = 53
@@ -204,6 +255,9 @@ MAIN_LAB_ROOM = 0x513
 # Room's other door from the same corridor.
 SEEN_ARRIVALS = {0x20A: [(0x208, 265.4, 0.0, -143.5)]}
 SIGNAL_ROCKETS_ID = 106
+PASSAGE_TO_HELIPORT = 0x501
+BLUE_HERB_ID = 36
+SHORTCUT_ROOMS = frozenset(room for room, _from in SHORTCUTS.values())                    # the Heliport lift's room (lift warning)
 LIFT_FLAGS_BYTE = 0x249
 POOL_LIFT_DOWN, BATTERY_LIFT_UP = 1 << 1, 1 << 2
 LIFT_UPPER_ROOMS = {0x11B, 0x300, 0x301}        # Garden Shed, Main Garden, Water Pool
@@ -379,6 +433,12 @@ class GameBridge:
         self.unarm: Optional[dict] = None        # the menu's unequip in progress (_unarm_step)
         self.room_since = 0.0
         self.fresh_handled = False               # this new game has already been reset
+        self.ammo_mode = 0                       # option ammo_amounts (0 vanilla; seeds before 0.9.35)
+        self.ammo_custom: dict = {}              # ammo_amounts custom: {game id: [lowest, highest]}
+        self.defense_zero_since = None           # _defense_tick: equipped defensive item with count 0
+        self.excess_seen: Dict[int, float] = {}   # _excess_weapon_tick: when an extra copy was first seen
+        self.last_defense_kind = 0               # _defense_tick: what was equipped last (1 dagger, 2/3 stun gun)
+        self.defense_retry_at = 0.0
         self.as_deadline: Optional[float] = None # a save is running until this time
         self.door_skip = False                   # option door_skip / command /doorskip
         self.borderless = False                  # option borderless_fullscreen / command /borderless
@@ -483,6 +543,8 @@ class GameBridge:
             return "Wait until Jill is in her start room."
         if self.current_room == SHORTCUTS[name][0]:
             return f"Jill is already in the {name}."
+        if name in SCENE_PENDING and self._flag_on(*SCENE_PENDING[name][0]):
+            return SCENE_PENDING[name][1]
         # 2026-11-15 (TessarionAM): instant, like the random start room - the room jump (fade to
         # black, then the room). The old "next door you go through" way is the fallback.
         if not self.shortcut.s:
@@ -571,8 +633,11 @@ class GameBridge:
     def set_door_locks(self, layout: dict, key_uses: dict):
         """Door lock randomiser: the seed's layout (door_locks.py) and key uses (item name -> n)."""
         from ..items import item_table
-        self.lock_sides = {side: (int(v[0]), int(v[1])) for entry in (layout or {}).values()
-                           for side, v in entry["sides"].items()}
+        from ..door_locks import NEVER_LOCK
+        # seeds made before NEVER_LOCK may still lock those doors: leave them as the game has them
+        # (only ever opens a way, so the seed's logic still holds)
+        self.lock_sides = {side: (int(v[0]), int(v[1])) for did, entry in (layout or {}).items()
+                           if did not in NEVER_LOCK for side, v in entry["sides"].items()}
         self.key_qty, self.sword_uses = {}, None
         for name, n in (key_uses or {}).items():
             if name == "Book of Curses":
@@ -705,6 +770,21 @@ class GameBridge:
                          "East Wing Stairway is entered again.", broken)
         except Exception as exc:
             log.debug("Doorknob check: %s", exc)
+
+    def _aqua_exit_tick(self, flags: int, number: Optional[int]):
+        """See AQUA_EXIT_FLAG. Only reachable rooms are opened up: getting to the Control Room or
+        Storage already needed the way in, and the game keeps that way unlocked."""
+        if number not in AQUA_EXIT_ROOMS:
+            return
+        try:
+            byte = self.conn.read_bytes(flags + UNLOCK_FLAGS + AQUA_EXIT_FLAG // 8, 1)[0]
+            bit = 1 << (AQUA_EXIT_FLAG % 8)
+            if not byte & bit:
+                self.conn.write_bytes(flags + UNLOCK_FLAGS + AQUA_EXIT_FLAG // 8, bytes([byte | bit]))
+                log.info("Aqua Ring Exit door unlocked (flag %d), so the drained Aqua Ring can't cut "
+                         "the Walkway side off.", AQUA_EXIT_FLAG)
+        except Exception:
+            log.debug("Aqua Ring Exit flag not reachable yet.", exc_info=True)
 
     def _gate_tick(self, flags: int, inv: int, received: List[Incoming], number: Optional[int]):
         """Stone & Metal gate holder - see SM_GATE_BYTE."""
@@ -895,6 +975,10 @@ class GameBridge:
     def _tick(self, received: List[Incoming]) -> Optional[set]:
         if not self.ensure_game():
             return None
+        try:
+            self._flag_watch_tick()
+        except Exception:
+            log.debug("Flag watch failed", exc_info=True)
         if (self.door_skip and self.door_skip_pid != getattr(self.conn, "pid", None)
                 and time.time() >= self.door_skip_retry):
             self.set_door_skip(True)
@@ -933,6 +1017,12 @@ class GameBridge:
                     self._pos_check = (self.current_room, number, time.time() + 0.6)
                 self.room_since = time.time()
                 self.box_debug_triggers_due = time.time() + 1.0
+                # Key Map shortcuts also unlock on Jill being seen in the room (TessarionAM,
+                # 2026-12-17: the Cabin's never did - the game turns its visited flag off again;
+                # the 11-10 recording, 17:50:15, +0x347.4 off on entering the Cabin)
+                if number in SHORTCUT_ROOMS and number not in self.state.rooms_seen:
+                    self.state.rooms_seen.append(number)
+                    self.state_file.save(self.state)
             self._box_debug(flags)
             self.current_room = number
             self._door_list_check(number)
@@ -944,6 +1034,7 @@ class GameBridge:
                 self._knob_tick(flags)
                 self._lift_tick(flags, number)
                 self._gate_tick(flags, inv, received, number)
+                self._aqua_exit_tick(flags, number)
             self.jill_pos = self._jill_position()
             self._check_position(number)
             try:                                # Key Map: doors you've unlocked show as ordinary doors
@@ -975,7 +1066,8 @@ class GameBridge:
             if self.autoloader is not None and self.autoloader.armed:
                 self.autoloader.disarm("Jill is back in the game")
             self._new_game_reset(inv, number, bits)
-            if self._protect_records(inv):
+            box_open = self._protect_records(inv)
+            if box_open:
                 pass                          # item box open in a save we already know: carry on
             elif not self._save_is_ours(inv, bits):
                 # a save from another seed / a vanilla save: its flags would send this seed's
@@ -988,11 +1080,16 @@ class GameBridge:
             if self.random_start and self.state.start_swapped:
                 self._unequip_missing(inv, slots)
             self._guard(inv, bits, slots)
+            self._defense_tick(inv)
+            self._excess_weapon_tick(inv, number, received)
             self._setup_start_box(inv, number, bits)
             self._start_room_tick(number, bits)
-            self._check_save_marker(inv, bits)
+            self._heliport_lift_warning(inv, number)
+            if not box_open:                  # the records may be mid-edit in the box screen
+                self._check_save_marker(inv, bits)
             self.last_received = received
             self._deliver(inv, received)
+            self._trap_queue_tick()
             self._infinite_ammo(inv)
             self._flush_timed_notices()
             self._autosave(number)
@@ -1036,7 +1133,7 @@ class GameBridge:
                      f"{number:#x}" if number is not None else "?", f" ({boss})" if boss else "")
 
     def _boss_rush(self, flags: int, number: Optional[int]) -> set:
-        """Boss Rush (option boss_rush, EXPERIMENTAL): each boss's bit in the per-enemy kill table
+        """Boss Rush (option boss_rush; all seven kill bits confirmed in TessarionAM's seed, 2026-11-15): each boss's bit in the per-enemy kill table
         (data.BOSSES). When all seven are on, the Boss Rush check is sent; it holds the Signal
         Rockets. The bits are saved with the game, so this is read again every tick."""
         if not self.boss_rush:
@@ -1051,8 +1148,11 @@ class GameBridge:
             if on and self.bosses_dead.get(name) is False:
                 left = sum(1 for v in dead.values() if not v)
                 log.info("Boss Rush: %s (%d left).", name, left)
-                self.notices.append(f"Boss Rush: {name}! " + (f"{left} to go." if left else
-                                    "All seven - the Signal Rockets are coming."))
+                # the boss's name in red (TessarionAM, 2026-12-16)
+                self.notices.append(([("Boss Rush: ", None), (name.replace(" Defeated", ""), BOSS_RED),
+                                      (" defeated! " + (f"{left} to go." if left else
+                                                        "All seven - the Signal Rockets are coming."), None)],
+                                     "info"))
         self.bosses_dead = dead
         if number == MAIN_LAB_ROOM and self.boss_warned_room != number:
             missing = [n.replace(" Defeated", "") for n, on in dead.items() if not on and n != "Tyrant Defeated"]
@@ -1226,7 +1326,8 @@ class GameBridge:
         # Key Map shortcuts unlock with their room's visited flag (from this same read)
         self.shortcuts_unlocked = frozenset(
             name for name, (room, _f) in SHORTCUTS.items()
-            if (lambda o, b: VISITED[0] <= o < VISITED[1] and visited[o - VISITED[0]] >> b & 1)(*room_visited_flag(room)))
+            if room in self.state.rooms_seen
+            or (lambda o, b: VISITED[0] <= o < VISITED[1] and visited[o - VISITED[0]] >> b & 1)(*room_visited_flag(room)))
         if self._room_flags_for is not self.room_checks:
             # the rooms' flag positions, worked out once (were recalculated every tick)
             self._room_flags = [(nb, name) + room_visited_flag(nb) for nb, name in self.room_checks.items()]
@@ -1362,6 +1463,18 @@ class GameBridge:
             else:
                 self._write_marker(inv)
             self.box_sort_due = time.time()           # and tidy it into place
+        # 2026-12-16 19:08 (TessarionAM): an item put in slot 255 and taken out again before the box
+        # closed leaves the slot EMPTY - the game wipes our record with it, and the save then looked
+        # like another seed's (slot 256 emptied the same way would read "0 items delivered" and
+        # everything would arrive again). The save is ours (checked above), so write both back.
+        if self.seed_tag and SLOT.unpack(self.conn.read_bytes(self._tag_address(inv), SLOT.size)) == EMPTY:
+            self.conn.write_bytes(self._tag_address(inv), SLOT.pack(0, self.seed_tag))
+            log.info("Box slot 255 was emptied in the box screen: this seed's tag written back.")
+        mid, count = SLOT.unpack(self.conn.read_bytes(self._marker_address(inv), SLOT.size))
+        if mid == 0 and count != self.state.delivered:
+            self.conn.write_bytes(self._marker_address(inv), SLOT.pack(0, self.state.delivered))
+            log.info("Box slot 256 was emptied in the box screen: the delivery record (%d) written back.",
+                     self.state.delivered)
         return False
 
     def _tag_address(self, inv: int) -> int:
@@ -1473,6 +1586,71 @@ class GameBridge:
             self.notices.append("Autosave couldn't start - see the client log.")
         return self.autosaver
 
+    # ---------------------------------------------------------------- research (2026-12-16)
+    FLAG_WATCH_SPAN = (0x200, 0x340)        # story, pickup, kill and door-unlock flags
+
+    def _flag_on(self, offset: int, bit: int) -> bool:
+        flags = self._ptr(self.flags_ptr)
+        return bool(flags) and bool(self.conn.read_bytes(flags + offset, 1)[0] >> bit & 1)
+
+    def research_flag(self, offset: int, bit: int, value) -> str:
+        flags = self._ptr(self.flags_ptr)
+        if not flags or not 0 <= bit <= 7 or not 0 <= offset < 0x1000:
+            return "No game loaded, or that isn't a flag (offset 0..0xfff, bit 0..7)."
+        byte = self.conn.read_bytes(flags + offset, 1)[0]
+        if value in ("on", "off"):
+            new = byte | (1 << bit) if value == "on" else byte & ~(1 << bit)
+            self.conn.write_bytes(flags + offset, bytes([new]))
+            log.info("Research: set +%#x bit %d %s.", offset, bit, value)
+            byte = self.conn.read_bytes(flags + offset, 1)[0]
+        return f"+{offset:#x} bit {bit} is {'ON' if byte >> bit & 1 else 'off'} (room {self.current_room or 0:#x})."
+
+    def _flag_watch_tick(self):
+        if not getattr(self, "flag_watch", False):
+            return
+        flags = self._ptr(self.flags_ptr)
+        if not flags:
+            return
+        lo, hi = self.FLAG_WATCH_SPAN
+        now = self.conn.read_bytes(flags + lo, hi - lo)
+        last, self.flag_watch_last = getattr(self, "flag_watch_last", None), now
+        if last is None or len(last) != len(now):
+            return
+        changes = [f"+{lo + i:#x}.{b} {'ON' if n >> b & 1 else 'off'}"
+                   for i, (o, n) in enumerate(zip(last, now)) if o != n
+                   for b in range(8) if (o ^ n) >> b & 1]
+        if changes:
+            log.info("Flag watch (room %#x): %s", self.current_room or 0, ", ".join(changes[:40]))
+
+    def _heliport_lift_warning(self, inv: int, number: Optional[int]) -> None:
+        """TessarionAM, 2026-12-16 20:37: the Heliport lift takes Jill up once and never again (his
+        seed: up at 20:18 without the Signal Rockets, then "The elevator isn't working" for good). On
+        each arrival in the Passage to Heliport without the Signal Rockets (inventory or item box), warn."""
+        if number != PASSAGE_TO_HELIPORT:
+            self.heliport_warned_since = None
+            return
+        if getattr(self, "heliport_warned_since", None) == self.room_since:
+            return
+        self.heliport_warned_since = self.room_since
+        try:
+            slots = self._slots(inv)[:8]
+            box = parse_slots(self.conn.read_bytes(inv + hv.ITEM_BOX_OFFSET, (hv.ITEM_BOX_SLOTS - 2) * SLOT.size))
+        except Exception:
+            return
+        if any(iid == SIGNAL_ROCKETS_ID for iid, _q in list(slots) + list(box)):
+            return
+        log.info("Passage to Heliport without the Signal Rockets: lift warning shown.")
+        self.notices.append(("The Heliport lift only goes up once. Don't ride it until you have the "
+                             "Signal Rockets.", "info"))
+
+    def _escape_running(self) -> bool:
+        """The Tyrant has been beaten (kill bit +0x2AE.1): the lab's self-destruct escape."""
+        try:
+            flags = self._ptr(self.flags_ptr)
+            return bool(flags and self.conn.read_bytes(flags + TYRANT_KILL[0], 1)[0] >> TYRANT_KILL[1] & 1)
+        except Exception:
+            return False
+
     def _autosave(self, room: Optional[int]):
         """Save to the autosave slot a moment after Jill walks into a save room (not after a load)."""
         if self.autosave_slot is None:
@@ -1516,6 +1694,13 @@ class GameBridge:
             self.as_room, self.as_since = room, now
         if (self.as_armed and room in SAVE_ROOMS and present and now - self.as_since >= 2.0
                 and saver.game_idle() and self.cur_inv and not self._menu_open(self.cur_inv)):
+            if self._escape_running():
+                # 2026-12-16 audit: no autosave once the Tyrant is down. The lab is on its
+                # self-destruct countdown; a save made then could load into a countdown Jill
+                # can't finish (e.g. without the Fuse Unit), and autoload would repeat it.
+                self.as_armed = False
+                log.debug("Autosave skipped: the self-destruct countdown is running.")   # not for players
+                return
             self.as_armed = False
             saver.request(self.autosave_slot)
             self.as_deadline = now + 30
@@ -1829,6 +2014,11 @@ class GameBridge:
     def _apply_trap(self, item: Incoming) -> bool:
         """Apply a trap to Jill. False = she isn't in the game right now (try again later)."""
         sender = item.label.split(" from ")[-1]
+        if item.trap == STARS_EMBLEM:                 # shown once, never again after a reload
+            if item.message:
+                self.notices.append(item.message)
+            log.info("%s (%s)", item.label, item.message)
+            return True
         if item.trap == WRONG_DOOR:
             if not self._jill_present() or self.current_room is None or not self.save_known_ours:
                 return False
@@ -1847,7 +2037,7 @@ class GameBridge:
                 return False
             self._fun_trap(item.trap, sender)
             return True
-        if item.trap in ("Ammo Leak Trap", "Infinite Ammo (20s)"):
+        if item.trap in ("Ammo Leak Trap", "Infinite Ammo (60s)"):
             inv = self.cur_inv
             if not inv or not self._jill_present() or self._menu_open(inv):
                 return False                          # only while Jill is walking around
@@ -1883,6 +2073,8 @@ class GameBridge:
             self._set_hp(obj, min(hp, 1))
             log.info("Critical Damage Trap: Jill's health %d -> %d.", hp, min(hp, 1))
             self.notices.append("CRITICAL DAMAGE TRAP! " + sender + " left you on 1 health.")
+            # 2026-12-16 (TessarionAM): the red danger flash (once a fun trap of its own) plays here
+            self.fun_requests.append((CRITICAL_FLASH, sender))
         return True
 
     def _fun_trap(self, name: str, sender: str):
@@ -1896,7 +2088,19 @@ class GameBridge:
             have = {i.label.split(" from ")[0] for i in self.last_received}
             choices = [n for n in FAKE_ITEM_CHOICES if n not in have] or list(FAKE_ITEM_CHOICES)
             fake = self.rng.choice(choices)
-            self.notices.append((f"{sender} sent you {fake}.", "received"))
+            # exactly like a real one: the item's name in its own colour (TessarionAM, 2026-12-16)
+            from BaseClasses import ItemClassification
+            from ..items import item_table
+            from .overlay import item_colour
+            kind = item_table[fake].kind if fake in item_table else None
+            flags = 1 if kind & ItemClassification.progression else 2 if kind & ItemClassification.useful else 0
+            # the same line as the real one (TessarionAM, 2026-12-16 20:26): your own trap reads like one
+            # of your own checks ("You found your X."), another player's like a received item
+            if sender == getattr(self, "own_name", None):
+                self.notices.append(([("You found your ", None), (fake, item_colour(flags)), (".", None)], "found"))
+            else:
+                self.notices.append(([(f"{sender} sent you ", None), (fake, item_colour(flags)), (".", None)],
+                                     "received"))
             self.timed_notices.append((now + 3.0, f"...Just kidding! ({fake} was a fake item sent by {sender})",
                                        "info"))
             self.fun_done.append((now + 3.0, name))
@@ -2082,7 +2286,13 @@ class GameBridge:
                     self.journal.write(event="vanilla_not_removed", location=name, why=f"count {result}")
                 continue
             after = self._slots(inv)
-            plan = plan_removal(before, after, vanilla)
+            if name in SCENE_HANDOVERS:
+                plan = [(i, EMPTY) for i, (b, a) in enumerate(zip(before, after)) if a[0] == vanilla and b[0] != vanilla][:1]
+                if not plan and now - t0 < HANDOVER_WAIT:
+                    still.append((name, before, before_def, t0))
+                    continue
+            else:
+                plan = plan_removal(before, after, vanilla)
             if plan == [] and now - t0 < WAIT_FOR_VANILLA:
                 still.append((name, before, before_def, t0))
                 continue
@@ -2097,6 +2307,116 @@ class GameBridge:
                 log.warning("Couldn't take back the vanilla item for %s - left it.", name)
                 self.journal.write(event="vanilla_not_removed", location=name, why="slot changed")
         self.pending_removals = still
+
+    def _excess_weapon_tick(self, inv: int, number: Optional[int], received: List[Incoming]) -> None:
+        """Barry's Magnum (and the Assault Shotgun) are in the item pool; their game copies (Barry's
+        body / the Altar choice) are extras. Outside the scene room, with the menu closed, count
+        Jill's copies (inventory + item box) against the ones delivered from the multiworld and
+        take the extra ones away: from the box first, then an inventory copy that isn't the only
+        one while it's equipped (a held gun is never pulled out of her hands)."""
+        if number is None:
+            return
+        if self.state.pending is not None or self.as_deadline is not None:
+            return
+        try:
+            if self._menu_open(inv):
+                return
+            inv_slots = self._slots(inv)            # 8 slots + the hidden Lock Pick slot
+            box_base = inv + hv.ITEM_BOX_OFFSET
+            box = parse_slots(self.conn.read_bytes(box_base, (hv.ITEM_BOX_SLOTS - 2) * SLOT.size))
+            equipped = SLOT.unpack(self.conn.read_bytes(inv + EQUIPPED_SLOT_OFFSET, SLOT.size))[0]
+        except Exception:
+            return
+        for iid, name in EXCESS_TAKE_BACK.items():
+            sent = sum(1 for r in received[:self.state.delivered] if r.game_id == iid and not r.trap)
+            in_inv = [i for i, (sid, _q) in enumerate(inv_slots) if sid == iid]
+            in_box = [i for i, (sid, _q) in enumerate(box) if sid == iid]
+            extra = len(in_inv) + len(in_box) - sent
+            if extra <= 0:
+                self.excess_seen.pop(iid, None)
+                continue
+            first = self.excess_seen.setdefault(iid, time.time())
+            if time.time() - first < EXCESS_WAIT:
+                continue
+            while extra > 0:
+                if in_box:
+                    i = in_box.pop()
+                    addr, old = box_base + i * SLOT.size, tuple(box[i])
+                    where = "item box"
+                elif in_inv and not (equipped == iid and len(in_inv) == 1):
+                    i = in_inv.pop()
+                    addr, old = inv + hv.INVENTORY_SLOTS_OFFSET + i * SLOT.size, tuple(inv_slots[i])
+                    where = "inventory"
+                else:
+                    break                          # the only copy is in her hands: try again later
+                if SLOT.unpack(self.conn.read_bytes(addr, SLOT.size)) != old:
+                    break                          # changed under us: look again next tick
+                self.conn.write_bytes(addr, SLOT.pack(*EMPTY))
+                extra -= 1
+                log.info("Took back an extra %s from the %s (%d received from the multiworld).", name, where, sent)
+                self.journal.write(event="excess_removed", item=name, where=where, received=sent)
+
+    def _defense_tick(self, inv: int) -> None:
+        """Keep the equipped defensive item in step with the counts, as the game does itself.
+        1. Equipped with none left: the game's defence routine only takes one off when the count is
+           above 0 (0x6A9F57), so it never ran out (players' report, 2026-12-15: a new game starts
+           with one equipped and none held). Put it away with the game's own function
+           (remove_defense) - what the game does when the last one is used.
+        2. Nothing equipped but some held (TessarionAM, 2026-12-15 05:29: received daggers didn't
+           auto-equip after fix 1): equip one with the game's own request (equip_defense) -
+           a dagger first, otherwise the stun gun (type 3 for Jill, as the game picks it at
+           0x6A9FE1). Both run on the game's thread while Jill can move, after a second."""
+        jill = self._jill()
+        if not jill:
+            self.defense_zero_since = None
+            return
+        try:
+            kind = struct.unpack("<i", self.conn.read_bytes(jill + JILL_DEFENSE, 4))[0]
+            counts = self._defense(inv)
+            if self._menu_open(inv):
+                self.defense_zero_since = None
+                return
+        except Exception:
+            return
+        if kind in (1, 2, 3):
+            self.last_defense_kind = kind
+        action = None
+        if kind in (1, 2, 3) and counts[112 if kind == 1 else 121] <= 0:
+            action = ("remove_defense", ())
+        elif kind == 0 and (counts[112] > 0 or counts[121] > 0):
+            stun = 3 if self._u32(jill + JILL_VARIANT) else 2
+            # 2026-12-15 (his seed's log): the game takes the item off when one is used, so after a
+            # stun gun use we used to equip a dagger. Re-equip the kind Jill had, while she has any.
+            if self.last_defense_kind in (2, 3) and counts[121] > 0:
+                pick = stun
+            else:
+                pick = 1 if counts[112] > 0 else stun
+            action = ("equip_defense", (pick,))
+        if action is None:
+            self.defense_zero_since = None
+            return
+        now = time.time()
+        if self.defense_zero_since is None:
+            self.defense_zero_since = now
+            return
+        if now - self.defense_zero_since < DEFENSE_STUCK_AFTER or now < self.defense_retry_at:
+            return
+        saver = self._ensure_hook()
+        if saver is None or not saver.call_ready():
+            return
+        try:
+            saver.request_call(action[0], jill, action[1], in_control=True)
+        except (AutosaveError, ProcessError) as exc:
+            log.warning("Couldn't update the defensive item (%s): %s", action[0], exc)
+            self.defense_retry_at = now + 10
+            return
+        self.defense_retry_at = now + 5          # the call runs once Jill can move; check again then
+        if action[0] == "remove_defense":
+            log.info("Defensive item %s was equipped with none left (count 0) - put it away, as the "
+                     "game does when the last one is used.", "dagger" if kind == 1 else "stun gun")
+        else:
+            log.info("Defensive items held but none equipped - equipped the %s, as the game does.",
+                     "dagger" if action[1][0] == 1 else "stun gun")
 
     def _take_back_count(self, inv: int, item_id: int, before: int) -> str:
         """A vanilla dagger / battery pack was picked up: put the count back to `before`."""
@@ -2134,11 +2454,17 @@ class GameBridge:
             if item.index in st.applied_traps:            # e.g. re-sent after loading a save
                 self._finish(item, "(trap already applied earlier)")
                 return
-            if not self._apply_trap(item):
-                self.next_delivery_try = time.time() + 2    # Jill isn't in the game yet
+            if item.trap == STARS_EMBLEM:                 # not a trap: counted and announced now
+                if not self._apply_trap(item):
+                    self.next_delivery_try = time.time() + 2
+                    return
+                st.applied_traps.append(item.index)
+                self._finish(item, "counted")
                 return
+            # traps wait their turn (_trap_queue_tick); other items keep arriving meanwhile
+            st.trap_queue.append({"index": item.index, "trap": item.trap, "label": item.label})
             st.applied_traps.append(item.index)
-            self._finish(item, "trap applied")
+            self._finish(item, "trap queued")
             return
         if item.game_id is None:
             log.error("Can't deliver %s: no in-game item for it yet. Noted in the client state file.", item.label)
@@ -2147,6 +2473,8 @@ class GameBridge:
             self.state_file.save(st)
             return
         qty = self.key_qty.get(item.game_id) or delivery_quantity(item.game_id)   # keys: the seed's door count
+        if item.game_id in AMMO_IDS and self.ammo_mode:
+            qty = ammo_amount(item.game_id, self.ammo_mode, item.key or str(item.index), self.ammo_custom)   # option ammo_amounts
         if item.game_id == DEFENCE_BUNDLE:
             # several counters in one delivery; "multi" lets _resolve_pending finish a half-done one
             multi = []
@@ -2176,6 +2504,8 @@ class GameBridge:
                 self.conn.write_bytes(hidden, SLOT.pack(item.game_id, qty))
                 self._finish(item, "Jill's hidden Lock Pick slot")
                 return
+        # the log shows how much ammo an ammo item gave (TessarionAM checks amounts from the log)
+        amount = f" (amount {qty})" if item.game_id in AMMO_IDS else ""
         st.pending = {"index": item.index, "address": None, "game_id": item.game_id, "qty": qty,
                       "tag": delivery_tag(item)}
         self.state_file.save(st)
@@ -2187,7 +2517,7 @@ class GameBridge:
                 try:
                     d = deliver_to_inventory(self.conn, inv, item.game_id, qty, self.journal,
                                              reason=delivery_tag(item))
-                    self._finish(item, f"Jill's inventory, slot {d.slot_number}")
+                    self._finish(item, f"Jill's inventory, slot {d.slot_number}" + amount)
                     return
                 except InventoryFull:
                     name = item.label.split(" from ")[0]
@@ -2210,7 +2540,44 @@ class GameBridge:
             self.next_delivery_try = time.time() + 10
             return
         self.state.box_unseen.append(item.label.split(" from ")[0] + (f" ({qty})" if qty > 1 else ""))
-        self._finish(item, f"item box slot {d.slot_number}")
+        self._finish(item, f"item box slot {d.slot_number}" + amount)
+
+    def _blue_herb_available(self) -> bool:
+        """TessarionAM, 2026-12-17: a Poison Trap waits until Jill can cure it - a Blue Herb in her
+        inventory or the item box, or one in logic (blue_herb_in_logic, set by the client from the
+        tracker)."""
+        if getattr(self, "blue_herb_in_logic", True):
+            return True
+        try:
+            inv = self.cur_inv
+            slots = self._slots(inv)[:8]
+            box = parse_slots(self.conn.read_bytes(inv + hv.ITEM_BOX_OFFSET, (hv.ITEM_BOX_SLOTS - 2) * SLOT.size))
+        except Exception:
+            return False
+        return any(iid == BLUE_HERB_ID for iid, _q in list(slots) + list(box))
+
+    def _trap_queue_tick(self):
+        """Play the first queued trap that may play now (see ROOM_TRAPS / TRAP_GAP)."""
+        st, now = self.state, time.time()
+        if not st.trap_queue or now < getattr(self, "last_trap_at", 0.0) + TRAP_GAP:
+            return
+        for entry in st.trap_queue:
+            if entry["trap"] == "Poison Trap" and not self._blue_herb_available():
+                continue                              # waits until a Blue Herb is held or in logic
+            if entry["trap"] in ROOM_TRAPS:
+                if (getattr(self, "room_effect_busy", False) or self.current_room is None
+                        or self.current_room == getattr(self, "last_room_trap_room", None)
+                        or now < getattr(self, "room_since", 0.0) + ROOM_SETTLE):
+                    continue                          # waits for the next room
+            if not self._apply_trap(Incoming(entry["index"], None, entry["label"], trap=entry["trap"])):
+                continue                              # not now (Jill not in the game, a door trap busy)
+            st.trap_queue.remove(entry)
+            self.state_file.save(st)
+            self.last_trap_at = now
+            if entry["trap"] in ROOM_TRAPS:
+                self.last_room_trap_room = self.current_room
+            log.info("Trap played: %s (%d still queued)", entry["label"], len(st.trap_queue))
+            return
 
     def _finish(self, item: Incoming, where: str):
         self.state.delivered = item.index + 1
@@ -2219,6 +2586,8 @@ class GameBridge:
         if self.cur_inv:
             self._write_marker(self.cur_inv)
         log.info("Received %s -> %s", item.label, where)
+        if item.message and not item.trap:          # e.g. a spare Stars Emblem's junk item
+            self.notices.append(item.message)
 
     def _marker_address(self, inv: int) -> int:
         return inv + hv.ITEM_BOX_OFFSET + SAVE_MARKER_SLOT * SLOT.size

@@ -1,253 +1,706 @@
-# Resident Evil HD Remaster - Archipelago player settings
+# Q. What is this file?
+# A. This file contains options which allow you to configure your multiworld experience while allowing
+#    others to play how they want as well.
 #
-# Copy this file into your Archipelago "Players" folder, set "name" to your slot name and adjust
-# the options below. Every option lists its possible values and its default. Options left out of
-# this file use their default.
+# Q. How do I use it?
+# A. The options in this file are weighted. This means the higher number you assign to a value, the
+#    more chances you have for that option to be chosen. For example, an option like this:
+#
+#    map_shuffle:
+#      on: 5
+#      off: 15
+#
+#    Means you have 5 chances for map shuffle to occur, and 15 chances for map shuffle to be turned
+#    off.
+#
+# Q. I've never seen a file like this before. What characters am I allowed to use?
+# A. This is a .yaml file. You are allowed to use most characters.
+#    To test if your yaml is valid or not, you can use this website:
+#        http://www.yamllint.com/
+#    You can also verify that your Archipelago options are valid at this site:
+#        https://archipelago.gg/check
 
-name: ResidentEvilHD
+# Your name in-game, limited to 16 characters.
+#     {player} will be replaced with the player's slot number.
+#     {PLAYER} will be replaced with the player's slot number, if that slot number is greater than 1.
+#     {number} will be replaced with the counter value of the name.
+#     {NUMBER} will be replaced with the counter value of the name, if the counter value is greater than 1.
+name: ResidentEvilHD{NUMBER}
+
+# Used to describe your yaml. Useful if you have multiple files.
 description: Resident Evil HD Remaster (Jill, Normal)
+
 game: Resident Evil HD Remaster
 requires:
-  version: 0.6.7
+  version: 0.6.7 # Version of Archipelago required for this yaml to work as expected.
+  game:
+    Resident Evil HD Remaster: 0.9.35 # Version of the world required for this yaml to work as expected.
 
 Resident Evil HD Remaster:
+  ################
+  # Game Options #
+  ################
+  progression_balancing:
+    # A system that can move progression earlier, to try and prevent the player from getting stuck and bored early.
+    #
+    # A lower setting means more getting stuck. A higher setting means less getting stuck.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 99
+    normal: 50 # equivalent to 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-99: 0 # random value between 0 and 99
+    disabled: 0 # equivalent to 0
+    extreme: 0 # equivalent to 99
 
-  # ---------------------------------------------------------------------------------------------
-  # Archipelago
-  # ---------------------------------------------------------------------------------------------
+  accessibility:
+    # Set rules for reachability of your items/locations.
+    #
+    # **Full:** ensure everything can be reached and acquired.
+    #
+    # **Minimal:** ensure what is needed to reach your goal can be acquired.
+    full: 50
+    minimal: 0
 
-  # How strongly progression items are moved earlier in the multiworld. 0 to 99.
-  # Default: 50
-  progression_balancing: 50
+  ######################
+  # Victory Conditions #
+  ######################
+  goal:
+    # How you win.
+    #
+    # complete_game: Escape on the helicopter at the end of the game.
+    # mansion_escape: Leave the Mansion for the Courtyard, through the gate in the Roofed Passage
+    # (it opens with the Stone & Metal Object). A shorter game.
+    complete_game: 50
+    mansion_escape: 0
 
-  # full:    every location can be reached.
-  # minimal: only what is needed to finish can be guaranteed to be reachable.
-  # Default: full
-  accessibility: full
+  boss_rush:
+    # Lock the Signal Rockets behind the game's seven bosses. You need the rockets to finish the
+    # game, and they go straight into Jill's inventory once all seven are dead.
+    #
+    # The bosses: the Crypt Crimson Head, Plant 42, Yawn in the Library, the Black Tiger, Neptune,
+    # Lisa Trevor at the Altar and the Tyrant in the Laboratory.
+    #
+    # Beat the other six before the Laboratory Tyrant: once it's dead the Laboratory self-destructs
+    # and there's no way back. Needs goal: complete_game.
+    'false': 50
+    'true': 0
 
-  # ---------------------------------------------------------------------------------------------
-  # Victory condition
-  # ---------------------------------------------------------------------------------------------
+  #############
+  # Locations #
+  #############
+  map_checks:
+    # Picking up a map is a location. You still get the map.
+    'true': 50
+    'false': 0
 
-  # complete_game:  escape on the helicopter at the end of the game.
-  # mansion_escape: leave the Mansion for the Courtyard (a shorter game).
-  # Default: complete_game
-  goal: complete_game
+  first_room_entries:
+    # Entering each room for the first time is a location.
+    'false': 50
+    'true': 0
 
-  # Boss Rush: the Signal Rockets are locked behind the seven bosses (Crypt Crimson Head, Plant 42,
-  # Yawn in the Library, Black Tiger, Neptune, Lisa Trevor at the Altar, the Lab Tyrant). When all
-  # seven are dead the rockets go straight into Jill's inventory. Defeat the other six before the
-  # Lab Tyrant: after it the Laboratory self-destructs. Only with goal complete_game.
-  # EXPERIMENTAL: the boss flags still need a second confirmation, so keep a spare save.
-  # Default: false
-  boss_rush: false
+  files_and_notes:
+    # Reading each file or note for the first time is a location. You keep the file.
+    'false': 50
+    'true': 0
 
-  # ---------------------------------------------------------------------------------------------
-  # Locations
-  # Every item pickup is always a location. These options add more.
-  # ---------------------------------------------------------------------------------------------
+  #########
+  # Items #
+  #########
+  received_item_destination:
+    # Where items you receive from the multiworld go.
+    # The Lock Pick and the Book of Curses (Sword Key) always go straight to Jill.
+    #
+    # item_box: Into the item box. Ammo and Ink Ribbons are added to matching stacks.
+    # inventory_then_box: Into Jill's inventory when there's room, otherwise into the item box.
+    item_box: 50
+    inventory_then_box: 0
 
-  # Picking up a map is a location. You still receive the map.
-  # Default: true
-  map_checks: true
+  start_with_sword_key:
+    # Start the game holding the Book of Curses, which contains the Sword Key.
+    'false': 50
+    'true': 0
 
-  # Entering each room for the first time is a location.
-  # Default: false
-  first_room_entries: true
+  random_starting_inventory:
+    # Start a new game with two random items instead of the Handgun and Combat Knife.
+    # The Handgun and Combat Knife are then found somewhere in the multiworld.
+    'false': 50
+    'true': 0
 
-  # Reading each file or note for the first time is a location. You keep the file.
-  # Default: false
-  files_and_notes: true
+  random_start_guaranteed_weapon:
+    # With random_starting_inventory, one of the two starting items is always a weapon
+    # (Handgun, Shotgun, Grenade Launcher, Magnum or Combat Knife). The logic never expects a boss to
+    # be beaten without a gun, whatever this is set to.
+    'true': 50
+    'false': 0
 
-  # ---------------------------------------------------------------------------------------------
-  # Items
-  # ---------------------------------------------------------------------------------------------
+  ammo_amounts:
+    # How much ammo each ammo item gives. Applies to Handgun Magazines, Shotgun Shells, Grenade
+    # Shells, Magnum Rounds, Acid Shells and Incendiary Shells.
+    # The amount is picked once for each item, so it never changes (not even after loading a save).
+    #
+    # vanilla: The game's amounts: Handgun Magazine 15, all the others 6.
+    # varied: A random amount from 1 up to the game's amount (Handgun Magazine 1-15, others 1-6).
+    # scarce: A random amount from 1 up to a third of it (Handgun Magazine 1-5, others 1-2).
+    # custom: A random amount within your own range for each type, set in custom_ammo_amounts.
+    vanilla: 50
+    varied: 0
+    scarce: 0
+    custom: 0
 
-  # Where items received from the multiworld are placed. The Lock Pick and the Book of Curses
-  # (Sword Key) always go straight to Jill's inventory.
-  # item_box:           in the item box.
-  # inventory_then_box: in Jill's inventory when there is space, otherwise in the item box.
-  # Default: item_box
-  received_item_destination: item_box
+  custom_ammo_amounts:
+    # Only used when ammo_amounts is custom: the lowest and highest amount for each ammo type,
+    # written as [lowest, highest].
+    #
+    # Both numbers can be 1 to 100, and the lowest can't be higher than the highest.
+    # The same number twice always gives that amount: [5, 5] always gives 5.
+    # An ammo type you leave out gives the game's amount.
+    #
+    # Example - plenty of handgun ammo but very little magnum ammo:
+    # Handgun Magazine: [10, 30]
+    # Magnum Rounds: [1, 2]
+    Handgun Magazine: [1, 15]
+    Shotgun Shells: [1, 6]
+    Grenade Shells: [1, 6]
+    Magnum Rounds: [1, 6]
+    Acid Shells: [1, 6]
+    Incendiary Shells: [1, 6]
 
-  # Start the game holding the Book of Curses, which contains the Sword Key.
-  # Default: false
-  start_with_sword_key: false
+  special_item_percentage:
+    # The percentage of filler items (spare healing items and ammo) that are replaced by special
+    # items. 0 to 100.
+    #
+    # Filler items are picked with these chances: Handgun Magazine 25%, Green Herb 25%,
+    # Shotgun Shells 14%, First Aid Spray 9%, Red Herb 8%, Blue Herb 8%, Grenade Shells 4%,
+    # Magnum Rounds 3%, Acid Shells 2%, Incendiary Shells 2%.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    0: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
 
-  # Start a new game with two random items instead of the Handgun and Combat Knife, which are
-  # added to the item pool.
-  # Default: false
-  random_starting_inventory: true
+  infinite_ammo_weight:
+    # How often a special item is Infinite Ammo, compared with the other special items:
+    # the gun Jill is holding uses no ammo for 60 seconds.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    50: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
 
-  # With random_starting_inventory, one of the two starting items is always a gun.
-  # Default: true
-  random_start_guaranteed_gun: true
+  defence_bundle_weight:
+    # How often a special item is a Defence Bundle, compared with the other special items:
+    # one Dagger and one Battery Pack.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    50: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
 
-  # EXPERIMENTAL. Start in a random save room instead of the Main Hall. A new game begins in the
-  # Main Hall; about ten seconds in, the client moves Jill to the start room. The intro replays the
-  # first time you walk back into the Main Hall.
-  # off | mansion_save_rooms (Dining Room, East Wing Storeroom)
-  #     | save_rooms (also the Mining Area, Cabin and Residence Storeroom)
-  # Default: off
-  random_start_room: off
+  #################
+  # Stars Emblems #
+  #################
+  stars_emblems:
+    # Stars Emblems replace some of the filler items (spare healing items and ammo). Collect
+    # enough of them and you are given the Fuse Unit (with goal mansion_escape: the Stone & Metal
+    # Object), which is then not found anywhere else. Fewer spare supplies makes the game harder.
+    'false': 50
+    'true': 0
 
-  # Percentage of the remaining filler items replaced by special items. 0 to 100.
-  # Default: 0
-  special_item_percentage: 5
+  stars_emblems_percentage:
+    # With stars_emblems on: the percentage of filler items replaced by Stars Emblems. There are
+    # always at least 5.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 1
+    # Maximum value is 100
+    20: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-1-100: 0 # random value between 1 and 100
 
-  # Relative weights of the special items. 0 to 100.
-  #   infinite_ammo:  the equipped gun uses no ammo for 20 seconds.
-  #   defence_bundle: one Dagger and one Battery Pack.
-  # Default: 50 each
-  infinite_ammo_weight: 50
-  defence_bundle_weight: 50
+  stars_emblems_required:
+    # With stars_emblems on: the percentage of the Stars Emblems you need to collect (rounded up).
+    # Below 100 a few emblems stuck in another player's game won't block you.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 1
+    # Maximum value is 100
+    80: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-1-100: 0 # random value between 1 and 100
 
-  # ---------------------------------------------------------------------------------------------
-  # Doors
-  # ---------------------------------------------------------------------------------------------
+  ##############
+  # Start Room #
+  ##############
+  random_start_room:
+    # Start a new game in a random save room instead of the Main Hall.
+    # The game still begins in the Main Hall; about ten seconds in, the client moves Jill to the
+    # start room. The opening scene plays the first time you walk back into the Main Hall.
+    # Seeds only use a start room the game can be finished from.
+    #
+    # off: Start in the Main Hall as normal.
+    # mansion_save_rooms: The Dining Room or the East Wing Storeroom.
+    # save_rooms: Any of those, or the Mining Area, the Cabin or the Residence Storeroom.
+    'off': 50
+    mansion_save_rooms: 0
+    save_rooms: 0
 
-  # Shuffles which key opens which door. Each key arrives with as many uses as it has doors.
-  # disabled:     normal locks.
-  # mansion_only: Mansion doors with Mansion keys.
-  # regional:     Mansion, Residence and Laboratory doors, each area keeping its own keys.
-  # full:         any key on any of those doors.
-  # Default: disabled
-  door_lock_randomisation: disabled
+  #########
+  # Doors #
+  #########
+  door_lock_randomisation:
+    # Shuffle which key opens which door. Each key comes with as many uses as it has doors.
+    # Electronic doors, lifts, ladders, the game's own one-way doors (e.g. Graveyard to Large Gallery)
+    # and the doors of save rooms and boss rooms never change.
+    #
+    # disabled: The normal locks.
+    # mansion_only: Mansion doors, with Mansion keys (Sword, Armor, Shield, Helmet, Lock Pick).
+    # regional: Mansion, Residence and Laboratory doors, each area keeping its own keys.
+    # full: Any key on any of those doors.
+    disabled: 50
+    mansion_only: 0
+    regional: 0
+    full: 0
 
-  # The number of locked doors when door_lock_randomisation is on.
-  # vanilla: the normal number (24 for mansion_only, 30 otherwise). fewer: 25% fewer.
-  # more: 25% more. many: 50% more. Or an exact number: up to 42 for mansion_only, 65 otherwise.
-  # Default: vanilla
-  locked_door_count: vanilla
+  locked_door_count:
+    # How many doors are locked when door_lock_randomisation is on.
+    #
+    # vanilla: The normal number (18 with mansion_only, 24 otherwise).
+    # fewer: 25% fewer.
+    # more: 25% more.
+    # many: 50% more.
+    # Or an exact number: up to 34 with mansion_only, up to 56 with regional or full.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 56
+    vanilla: 50 # equivalent to -1
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-56: 0 # random value between 0 and 56
+    fewer: 0 # equivalent to -2
+    more: 0 # equivalent to -3
+    many: 0 # equivalent to -4
 
-  # EXPERIMENTAL: still being tested. A story event that doesn't expect a changed door can trap
-  # Jill, so keep a spare save.
-  # Shuffles where doors, ladders and lifts lead. Locks stay on their doors, every seed is
-  # beatable and every reachable room has a way back. The client's Key Map shows where a door
-  # leads once you have used it.
-  # off:       normal doors.
-  # coupled:   going back through a door returns you to where you came from.
-  # decoupled: every door always leads to the same place, but not necessarily back.
-  # Default: off
-  door_randomisation: off
+  door_randomisation:
+    # Shuffle where doors, ladders and lifts lead. Locks stay on their doors.
+    # Every seed can be finished, and every room you can reach has a way back.
+    # Story doors, one-way drops and the final escape route never change.
+    #
+    # off: The normal doors.
+    # coupled: Going back through a door takes you back to where you came from.
+    # decoupled: Each door always leads to the same place, but that place doesn't lead back.
+    #
+    # Still being tested: a story scene that doesn't expect a changed door could trap Jill, so keep
+    # a spare save.
+    'off': 50
+    coupled: 0
+    decoupled: 0
 
-  # ---------------------------------------------------------------------------------------------
-  # Death Link
-  # ---------------------------------------------------------------------------------------------
+  ##############
+  # Death Link #
+  ##############
+  death_link:
+    # When you die, everyone who enabled death link dies. Of course, the reverse is true too.
+    'false': 50
+    'true': 0
 
-  # When Jill dies, everyone else with Death Link dies too, and the reverse.
-  # Default: false
-  death_link: false
+  death_link_effect:
+    # What happens to Jill when someone else's death reaches you through Death Link.
+    #
+    # kill: Jill dies.
+    # lose_health_state: Jill drops one health state (e.g. Fine to Caution).
+    kill: 50
+    lose_health_state: 0
 
-  # What happens to Jill when a Death Link is received.
-  # kill:              Jill dies.
-  # lose_health_state: Jill loses one health state.
-  # Default: kill
-  death_link_effect: kill
+  ###################
+  # Quality of Life #
+  ###################
+  item_box_auto_sort:
+    # Sort the item box whenever Jill walks into a room with an item box: keys first, then other
+    # story items, weapons, ammo and healing items, with matching stacks merged.
+    # You can also sort it at any time with /sortbox in the client.
+    'true': 50
+    'false': 0
 
-  # ---------------------------------------------------------------------------------------------
-  # Quality of life
-  # ---------------------------------------------------------------------------------------------
+  item_box_anywhere:
+    # Open the item box without being at one: press F7, use item_box_button, or type /itembox in
+    # the client. The logic counts these rooms as places your received items can be taken from.
+    #
+    # save_rooms: In any room with a typewriter.
+    # off: Only at item boxes.
+    # anywhere: In any room.
+    save_rooms: 50
+    'off': 0
+    anywhere: 0
 
-  # Sort the item box when entering an item box room (keys first, stacks merged).
-  # Default: true
-  item_box_auto_sort: true
+  item_box_button:
+    # The controller button that opens the item box when item_box_anywhere is on.
+    #
+    # lb_l1, rb_r1, lt_l2, rt_r2, l3, r3, back_select: That button.
+    # back_plus_lb: Hold Back/Select and press LB/L1.
+    # off: No button (F7 and /itembox still work).
+    lb_l1: 50
+    'off': 0
+    rb_r1: 0
+    lt_l2: 0
+    rt_r2: 0
+    l3: 0
+    r3: 0
+    back_select: 0
+    back_plus_lb: 0
 
-  # Open the item box away from item boxes with F7, the item_box_button or /itembox.
-  # off:        item boxes only.
-  # save_rooms: in rooms with a typewriter.
-  # anywhere:   in any room.
-  # Default: save_rooms
-  item_box_anywhere: save_rooms
+  key_map_shortcuts:
+    # Shortcut buttons on the client's Key Map, one for each typewriter room. Press one and the
+    # screen fades to black, then Jill is in that room. Each one unlocks once you've been there.
+    'true': 50
+    'false': 0
 
-  # Controller button that opens the item box when item_box_anywhere is on.
-  # off, lb_l1, rb_r1, lt_l2, rt_r2, l3, r3, back_select, back_plus_lb (hold Back/Select, press LB/L1)
-  # Default: lb_l1
-  item_box_button: lb_l1
+  door_skip:
+    # Skip the door-opening animations. You can also switch this with /doorskip in the client.
+    'false': 50
+    'true': 0
 
-  # Shortcut buttons on the client's Key Map, one for each typewriter room: the next door Jill goes
-  # through leads to that room. Each unlocks once that room has been visited.
-  # Default: true
-  key_map_shortcuts: true
+  autosave:
+    # Save automatically, with no Ink Ribbon needed, whenever Jill walks into a save room.
+    # The Ink Ribbons in the starting item box are swapped for a random item.
+    'false': 50
+    'true': 0
 
-  # Skip the door-opening animations.
-  # Default: false
-  door_skip: true
+  autosave_slot:
+    # Which save slot autosave uses (1 to 8). Don't save in this slot yourself: it gets
+    # overwritten.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 1
+    # Maximum value is 8
+    8: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-1-8: 0 # random value between 1 and 8
 
-  # Save automatically, without an Ink Ribbon, when entering a save room. The starting item box's
-  # Ink Ribbons are replaced by a random item.
-  # Default: false
-  autosave: true
+  autoload_after_death:
+    # After Jill dies, the client loads your autosave by itself as soon as the title screen's
+    # menu appears, putting you back in the last save room you walked into.
+    # Needs autosave, and only works once the client has autosaved at least once in this seed.
+    'false': 50
+    'true': 0
 
-  # The save slot used by autosave (1 to 8). Do not save to this slot manually.
-  # Default: 8
-  autosave_slot: 8
+  borderless_fullscreen:
+    # Run the game in borderless fullscreen so Archipelago messages can appear on top of it.
+    # Set the game itself to windowed mode. You can also switch this with /borderless in the client.
+    'false': 50
+    'true': 0
 
-  # EXPERIMENTAL. Needs autosave. After Jill dies, the client loads your autosave slot by itself
-  # once the title screen's menu is up. Only after the client has autosaved once in this seed.
-  # Default: false
-  autoload_after_death: false
+  game_resolution:
+    # The resolution the game draws at. It's written to the game's config.ini and used the next
+    # time the game starts. A resolution higher than your monitor's is skipped.
+    #
+    # keep: Don't change the game's setting.
+    # 1080p, 1440p, 4k: That resolution.
+    keep: 50
+    1080p: 0
+    1440p: 0
+    4k: 0
 
-  # Run the game borderless fullscreen so Archipelago messages appear over it. Set the game itself
-  # to windowed mode.
-  # Default: false
-  borderless_fullscreen: true
+  #########
+  # Traps #
+  #########
+  trap_percentage:
+    # The percentage of filler items (spare healing items and ammo) that are replaced by traps.
+    # 0 to 100.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    0: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
 
-  # The game's rendering resolution, applied the next time the game starts. Resolutions above
-  # your monitor's are skipped.
-  # keep, 1080p, 1440p, 4k
-  # Default: keep
-  game_resolution: keep
+  damage_trap_weight:
+    # How often a trap is a Damage Trap, compared with the other traps: Jill loses health
+    # (see damage_trap_amount).
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    50: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
 
-  # ---------------------------------------------------------------------------------------------
-  # Traps
-  # ---------------------------------------------------------------------------------------------
+  poison_trap_weight:
+    # How often a trap is a Poison Trap, compared with the other traps: Jill is poisoned until
+    # she uses a Blue Herb.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    50: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
 
-  # Percentage of filler items replaced by traps. 0 to 100.
-  # Default: 0
-  trap_percentage: 5
+  critical_damage_trap_weight:
+    # How often a trap is a Critical Damage Trap, compared with the other traps: Jill drops to 1
+    # health. It never kills.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    5: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
 
-  # Relative weights of the traps. 0 to 100.
-  #   damage:          Jill loses health (see damage_trap_amount).
-  #   poison:          Jill is poisoned until cured with a Blue Herb.
-  #   critical_damage: Jill drops to 1 health. It never kills.
-  #   ammo_leak:       one stack of ammo in the inventory or item box is lost.
-  # Defaults: 50, 50, 5, 25
-  damage_trap_weight: 50
-  poison_trap_weight: 50
-  critical_damage_trap_weight: 5
-  ammo_leak_trap_weight: 25
+  ammo_leak_trap_weight:
+    # How often a trap is an Ammo Leak Trap, compared with the other traps: one stack of ammo in
+    # the inventory or item box is lost.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
 
-  # Health taken by a Damage Trap, as a percentage of Jill's maximum health (5 to 100). It always
-  # takes at least one health state.
-  # Default: 25
-  damage_trap_amount: 25
+  damage_trap_amount:
+    # How much health a Damage Trap takes, as a percentage of Jill's maximum health (5 to 100).
+    # It always takes at least one health state.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 5
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-5-100: 0 # random value between 5 and 100
 
-  # Whether a Damage Trap can kill Jill. When false, it never takes her below 1 health.
-  # Default: false
-  damage_trap_can_kill: false
+  damage_trap_can_kill:
+    # Whether a Damage Trap can kill Jill. When false, it never takes her below 1 health.
+    'false': 50
+    'true': 0
 
-  # Percentage of the remaining filler items replaced by fun traps: harmless pranks that do not
-  # affect the game. The Archipelago message for a fun trap appears once the prank is over.
-  # 0 to 100.
-  # Default: 0
-  fun_trap_percentage: 3
+  #############
+  # Fun Traps #
+  #############
+  fun_trap_percentage:
+    # The percentage of the filler left after traps that is replaced by fun traps: harmless pranks
+    # that don't affect the game. The Archipelago message for a fun trap appears once the prank is
+    # over. 0 to 100.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    0: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
 
-  # Relative weights of the fun traps. 0 to 100.
-  #   fake_crash:      a fake error message (at most one per seed).
-  #   to_be_continued: the screen fades to "To Be Continued...".
-  #   fake_item:       a message announcing a key item that does not arrive.
-  #   fake_death_link: a Death Link message with no effect.
-  #   window_shake:    the game window shakes briefly (windowed or borderless only).
-  #   self_destruct:   a fake self-destruct announcement.
-  #   danger_flash:    the screen edges pulse red. No damage.
-  #   wrong_door:      the next door leads to the Laboratory Cell, locked for 15 seconds, then back.
-  # Defaults: 5, 25, 30, 25, 25, 25, 25, 25
-  fake_crash_trap_weight: 5
-  to_be_continued_trap_weight: 25
-  fake_item_trap_weight: 30
-  fake_death_link_trap_weight: 25
-  window_shake_trap_weight: 25
-  self_destruct_trap_weight: 25
-  danger_flash_trap_weight: 25
-  wrong_door_trap_weight: 25
+  fake_crash_trap_weight:
+    # How often a fun trap is a Fake Crash: a fake error message. At most one per seed.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    5: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  to_be_continued_trap_weight:
+    # How often a fun trap is To Be Continued: the screen fades to the words
+    # "To Be Continued..." and then back.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  fake_item_trap_weight:
+    # How often a fun trap is a Fake Item: a message announcing a key item that never arrives.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    30: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  fake_death_link_trap_weight:
+    # How often a fun trap is a Fake Death Link: a Death Link message that does nothing.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  window_shake_trap_weight:
+    # How often a fun trap is a Window Shake: the game window shakes for a moment (windowed or
+    # borderless fullscreen only).
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  self_destruct_trap_weight:
+    # How often a fun trap is a Self-Destruct: a fake self-destruct announcement.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  black_and_white_trap_weight:
+    # How often a fun trap is a Black and White Trap: the screen loses its colour until Jill leaves
+    # the room. No damage.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  wrong_door_trap_weight:
+    # How often a fun trap is a Wrong Door: the next door leads to the Laboratory Cell
+    # ("Wesker caught you!"), locked for 15 seconds, then back to where Jill was.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  upside_down_trap_weight:
+    # How often a fun trap is an Upside Down Trap: the picture turns upside down until Jill leaves
+    # the room. Windowed or borderless fullscreen only.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  retro_1996_trap_weight:
+    # How often a fun trap is a 1996 Trap: until Jill leaves the room the picture goes 4:3,
+    # low resolution, with CRT scanlines. Windowed or borderless fullscreen only.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  mirror_trap_weight:
+    # How often a fun trap is a Mirror Trap: the picture is mirrored left to right until Jill
+    # leaves the room. Windowed or borderless fullscreen only.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    25: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
+  ###########################
+  # Item & Location Options #
+  ###########################
+  local_items:
+    # Forces these items to be in their native world.
+    []
+
+  non_local_items:
+    # Forces these items to be outside their native world.
+    []
+
+  start_inventory:
+    # Start with the specified amount of these items. Example: "Bomb: 1"
+    {}
+
+  start_hints:
+    # Start with these item's locations prefilled into the ``!hint`` command.
+    []
+
+  start_location_hints:
+    # Start with these locations and their item prefilled into the ``!hint`` command.
+    []
+
+  exclude_locations:
+    # Prevent these locations from having an important item.
+    []
+
+  priority_locations:
+    # Prevent these locations from having an unimportant item.
+    []
+
+  item_links:
+    # Share part of your item pool with other players.
+    []
+
+  plando_items:
+    # Generic items plando.
+    []

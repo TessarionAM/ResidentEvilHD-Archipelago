@@ -49,7 +49,7 @@ ADDR: Dict[str, Dict[str, int]] = {
     "hd_6699874012183562949": {
         "hook": 0x0089151B, "late_update": 0x007BEE70, "save_to_slot": 0x00490800,
         "inv_ptr": 0x00CF2F28, "savedata_singleton": 0x00D5A9D8,
-        "remove_weapon": 0x004FB2F0, "queue_weapon": 0x006AA710,
+        "remove_weapon": 0x004FB2F0, "queue_weapon": 0x006AA710, "remove_defense": 0x004FB2A0, "equip_defense": 0x006AC030,
         "find_object": 0x004D3040, "object_list": 0x00D597D0, "weapon_object_class": 0x00CEDCC8,
         "weapon_arc": 0x0048D190, "loader_ready": 0x00482530,
         "examine_hook": 0x004F2E97, "examine": 0x0047FE80, "execute_trigger": 0x0046B420,
@@ -84,7 +84,17 @@ ADDR: Dict[str, Dict[str, int]] = {
 #     0x549B06);
 #   loader_ready (0x482530, thiscall, no args, al = 1 when done): polled on object + 0x358
 #     (0x48C680 = +0x308 of +0x50) and object + 0x390 every frame by the menu (0x549B5C/0x549B6F).
+#   remove_defense (0x4FB2A0, thiscall on Jill, no args): puts the equipped defensive item away
+#   (deletes its model, Jill+0x15DC = 0). The game calls it itself when the last dagger / battery
+#   pack is used and the other count is 0 too (0x6AA008, end of the defence routine 0x6A9E80).
+#   Found 2026-12-15 from the code dump: the defence routine only decrements the count when it is
+#   above 0 (0x6A9F57), so an item left equipped with a count of 0 never runs out.
 CALLABLE = {"remove_weapon": bytes.fromhex("568bf18b0d842ecf00"),
+            "remove_defense": bytes.fromhex("568bf18b0d842ecf0085c974"),
+            # equip_defense (0x6AC030, thiscall on Jill, 1 arg = type, ret 4): the game's own "equip
+            # this defensive item" request (+0x1D48 = type, +0x1530 |= 0x20); Jill's next update
+            # equips it (0x6AC0D0). The inventory menu uses it (0x549C91). 2026-12-15.
+            "equip_defense": bytes.fromhex("8b4424048981481d00008389"),
             "find_object": bytes.fromhex("5356578bf98bb724380000"),
             "weapon_arc": bytes.fromhex("568bf18b0d842ecf00e8"),
             "loader_ready": bytes.fromhex("51538bd9b001565733ff"),

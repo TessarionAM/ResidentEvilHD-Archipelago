@@ -16,8 +16,8 @@ class TestData(RE1HDTestBase):
             self.assertIn(b, ROOMS)
 
     def test_every_item_named_in_data_exists(self):
-        from ..data import EVENT_NAMES
-        names = set(item_table) | EVENT_NAMES
+        from ..data import EVENT_NAMES, GUN
+        names = set(item_table) | EVENT_NAMES | {GUN}
         for room, loc, item, req in PICKUPS:
             self.assertIn(room, ROOMS, loc)
             self.assertIn(item, names, loc)
@@ -33,8 +33,9 @@ class TestData(RE1HDTestBase):
 
     def test_requirements_are_progression(self):
         from BaseClasses import ItemClassification
-        from ..data import EVENT_NAMES
+        from ..data import EVENT_NAMES, GUN, GUNS
         needed = {r for *_, req in PICKUPS for r in req} | {r for *_, req, _ in DOORS for r in req}
+        needed = (needed - {GUN}) | set(GUNS)
         for name in needed - EVENT_NAMES:
             self.assertTrue(item_table[name].kind & ItemClassification.progression,
                             f"{name} gates something but isn't progression")
@@ -269,7 +270,9 @@ class TestFillerVariety(RE1HDTestBase):
 
 
 class TestItemBoxGate(RE1HDTestBase):
-    """Default delivery = item box: received items can only be used after reaching a box."""
+    """Delivery to the item box with item_box_anywhere off: received items can only be used after
+    reaching a real item box."""
+    options = {"item_box_anywhere": "off"}
 
     def test_keys_need_an_item_box_first(self):
         self.collect_by_name(["Armor Key"])                 # waits in the box...
@@ -284,6 +287,34 @@ class TestItemBoxGate(RE1HDTestBase):
         # "locked from the other side" - door scanner 2026-11-11.)
         self.collect_by_name(["Lock Pick", "Book of Curses"])
         self.assertTrue(self.can_reach_region("Outside Boiler"))
+
+
+class TestItemBoxAnywhereLogic(RE1HDTestBase):
+    """0.9.35 (players' report, 2026-12-15): with the default item_box_anywhere: save_rooms the box
+    opens at the Dining Room's typewriter, so received keys work before the Sword Key."""
+
+    def test_keys_work_from_the_dining_room(self):
+        self.collect_by_name(["Armor Key"])
+        self.multiworld.state.sweep_for_advancements()
+        self.assertTrue(self.can_reach_region("Bar"))
+
+    def test_tracker_agrees(self):
+        from ..logic_tracker import in_logic
+        active = {l.name for l in self.multiworld.get_locations(self.player) if l.address is not None}
+        gate = self.world._box_gate()
+        self.assertIn("Dining Room", gate)
+        with_key = in_logic(["Armor Key"], active, set(), gate)
+        without = in_logic([], active, set(), gate)
+        self.assertGreater(len(with_key), len(without))
+
+
+class TestItemBoxAnywhereEverywhere(RE1HDTestBase):
+    options = {"item_box_anywhere": "anywhere"}
+
+    def test_no_gate(self):
+        self.assertIs(self.world._box_gate(), False)
+        self.collect_by_name(["Armor Key"])
+        self.assertTrue(self.can_reach_region("Bar"))
 
 
 class TestSwordKeyStartIsDirect(RE1HDTestBase):
@@ -302,8 +333,8 @@ class TestRandomStartingInventory(RE1HDTestBase):
         self.assertEqual(len(pre), 2)
         self.assertTrue(all(n in START_ITEM_CHOICES for n in pre))
         pool = [i.name for i in self.multiworld.itempool]
-        self.assertIn("Handgun", pool)
-        self.assertIn("Combat Knife", pool)
+        for weapon in ("Handgun", "Combat Knife"):        # once: in the pool or as a starting item
+            self.assertEqual(pool.count(weapon) + pre.count(weapon), 1, weapon)
 
 
 class TestTraps(RE1HDTestBase):
@@ -346,9 +377,10 @@ class TestPoolNeverLosesProgression(RE1HDTestBase):
     def test_progression_items_all_present(self):
         from ..data import PICKUPS
         names = [i.name for i in self.multiworld.itempool if i.player == self.player]
+        names += [i.name for i in self.multiworld.precollected_items[self.player]]
         for must in ("Signal Rockets", "Fuse Unit", "Armor Key", "Handgun", "Combat Knife"):
             self.assertIn(must, names)
-        self.assertNotIn("Book of Curses", names)                # precollected instead
+        self.assertNotIn("Book of Curses", [i.name for i in self.multiworld.itempool if i.player == self.player])
 
 
 class TestStartBoxRibbons(RE1HDTestBase):
@@ -388,7 +420,9 @@ class TestTrackerMatchesGeneratorLogic(RE1HDTestBase):
                                                     if l.address is None])
             expected = sorted(l.name for l in self.multiworld.get_locations(self.player)
                               if l.address is not None and l.can_reach(state))
-            got = sorted(in_logic(names, active, set(), live=False))
+            # the client adds Jill's own Handgun when the start isn't random (RE1HDContext.tracker_inputs);
+            # without it this failed whenever the shuffle put no gun in the first items (2026-12-17)
+            got = sorted(in_logic(names + ["Handgun"], active, set(), self.world._box_gate(), live=False))
             self.assertEqual(got, expected, f"after {cut} items")
 
 
@@ -415,10 +449,11 @@ class TestDoorScannerCorrections(RE1HDTestBase):
 class TestRandomStartHasAGun(RE1HDTestBase):
     options = {"random_starting_inventory": True}
 
-    def test_a_gun_is_always_among_the_starting_items(self):
+    def test_a_weapon_is_always_among_the_starting_items(self):
+        """random_start_guaranteed_weapon (2026-12-16, TessarionAM): a gun or the Combat Knife."""
         from .. import START_GUNS
         start = [i.name for i in self.multiworld.precollected_items[self.player]]
-        self.assertTrue(any(n in START_GUNS for n in start), start)
+        self.assertTrue(any(n in START_GUNS + ("Combat Knife",) for n in start), start)
 
 
 class TestTrackerText(RE1HDTestBase):
@@ -896,3 +931,43 @@ class TestMissable(RE1HDTestBase):
         from ..data import PICKUPS
         req = {n: r for _, n, _, r in PICKUPS}["Small Headstone Area - Magnum"]
         self.assertTrue({"Moon Crest", "Star Crest", "Sun Crest"} <= set(req))
+
+
+
+class HeliportNeedsFuseUnit(unittest.TestCase):
+    """2026-12-16 audit: nothing past the Heliport elevator is reachable without the Fuse Unit."""
+
+    def test_rule(self):
+        from ..data import DOORS
+        self.assertIn(("Passage to Heliport", "Heliport Elevator", ("Fuse Unit",), False), DOORS)
+        # and before the Tyrant, so the timed escape can always be finished
+        self.assertIn(("Elevator to Main Laboratory", "Main Laboratory Entrance", ("Fuse Unit",), False), DOORS)
+
+
+
+class GunLogic(RE1HDTestBase):
+    """2026-12-16 (TessarionAM): with random_starting_inventory, the bosses the logic relies on
+    need a gun (Plant 42 can't be killed with the knife; V-JOLT isn't an item). Without it Jill
+    has her own Handgun from the start."""
+    options = {"goal": "mansion_escape", "received_item_destination": "inventory_then_box",
+               "random_starting_inventory": True, "random_start_guaranteed_weapon": False}
+
+    def test_gun_rule(self):
+        from BaseClasses import CollectionState
+        from ..data import GUN
+        world = self.multiworld.worlds[1]
+        rule = world._rule(("Golden Arrow", GUN))
+        from ..data import GUNS
+        state = CollectionState(self.multiworld)
+        for g in GUNS:                                  # whatever the random start gave
+            state.prog_items[1][g] = 0
+        state.collect(world.create_item("Golden Arrow"), True)
+        self.assertFalse(rule(state))
+        state.collect(world.create_item("Shotgun"), True)
+        self.assertTrue(rule(state))
+
+    def test_vanilla_start_has_its_handgun(self):
+        from ..data import GUN
+        world = self.multiworld.worlds[1]
+        world.options.random_starting_inventory.value = 0
+        self.assertEqual(world._gun_free(("Golden Arrow", GUN)), ("Golden Arrow",))

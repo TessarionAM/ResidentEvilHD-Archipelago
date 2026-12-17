@@ -60,8 +60,9 @@ _ITEMS = [
     ("Serum", U, 78, "Quest"),
     ("Broken Shotgun", F, 75, "Quest"),
     # Weapons
-    ("Shotgun", U, 6, "Weapons"),
-    ("Grenade Launcher", U, 7, "Weapons"),
+    # Guns are progression since 2026-12-16: the logic needs "a gun" for some bosses (data.GUN).
+    ("Shotgun", P, 6, "Weapons"),
+    ("Grenade Launcher", P, 7, "Weapons"),
     # Ammo
     ("Handgun Magazine", F, 17, "Ammo"),
     ("Shotgun Shells", F, 18, "Ammo"),
@@ -110,20 +111,20 @@ _ITEMS = [
     ("Master Key", P, 55, "Keys"),
     ("Fuse Unit", P, 97, "Quest"),
     ("Signal Rockets", P, 106, "Quest"),
-    ("Magnum", U, 11, "Weapons"),
-    ("Barry's Magnum", U, 15, "Weapons"),
+    ("Magnum", P, 11, "Weapons"),
+    ("Barry's Magnum", P, 15, "Weapons"),
     ("Self-Defence Gun", U, 4, "Weapons"),
     ("Knife", F, 66, "Weapons"),
     ("Grenade Shells", F, 16, "Ammo"),
     ("Magnum Rounds", F, 25, "Ammo"),
     # Random starting inventory (2026-11-10): Jill's own starting weapons become items.
-    ("Handgun", U, 3, "Weapons"),                 # new game: inventory slot 1 = {3, 15}
+    ("Handgun", P, 3, "Weapons"),                 # new game: inventory slot 1 = {3, 15}
     ("Combat Knife", U, 1, "Weapons"),            # new game: inventory slot 2 = {1, 1}
     # Traps (2026-11-11): no game item - the client applies the effect to Jill directly.
     ("Damage Trap", T, None, "Traps"),
     ("Poison Trap", T, None, "Traps"),
     # Seed test 5 requests (TessarionAM, 2026-11-12). Specials replace junk like traps do.
-    ("Infinite Ammo (20s)", U, None, "Specials"),   # effect: no game item
+    ("Infinite Ammo (60s)", U, None, "Specials"),   # effect: no game item (20 s until 2026-12-16)
     ("Defence Bundle", U, 9002, "Specials"),        # pseudo id: +1 Dagger and +1 Battery Pack
     ("Critical Damage Trap", T, None, "Traps"),
     ("Ammo Leak Trap", T, None, "Traps"),
@@ -135,13 +136,23 @@ _ITEMS = [
     ("Fake Death Link Trap", T, None, "Fun Traps"),
     ("Window Shake Trap", T, None, "Fun Traps"),
     # Missable (TessarionAM, 2026-11-12): Richard drops it in the Attic only if you saved him.
-    ("Assault Shotgun", U, 13, "Weapons"),        # BhdTool id 13, comes loaded with 10 shells
+    ("Assault Shotgun", P, 13, "Weapons"),        # BhdTool id 13, comes loaded with 10 shells
     ("Self-Destruct Trap", T, None, "Fun Traps"),
-    ("Danger Flash Trap", T, None, "Fun Traps"),
+    # 2026-12-16 (TessarionAM): was the Danger Flash Trap (its red flash now plays with the Critical
+    # Damage Trap). Same slot, so the item id stays the same.
+    ("Black and White Trap", T, None, "Fun Traps"),
     # Missable: Brad drops it at the Heliport only if the Tyrant shows up (Barry alive).
     ("Rocket Launcher", U, 10, "Weapons"),        # BhdTool id 10
     # Fun trap (TessarionAM, 2026-11-12): the next door Jill opens takes her somewhere far away.
     ("Wrong Door Trap", T, None, "Fun Traps"),
+    # Screen-warp fun traps (TessarionAM, 2026-12-16), each for one room (client/screen_warp.py).
+    ("Upside Down Trap", T, None, "Fun Traps"),
+    ("1996 Trap", T, None, "Fun Traps"),
+    ("Mirror Trap", T, None, "Fun Traps"),
+    # Stars Emblems (TessarionAM, 2026-12-16): replace junk; enough of them give the Fuse Unit
+    # (the Stone & Metal Object with goal mansion_escape). No game item: the client counts them.
+    ("Stars Emblem", IC.progression_skip_balancing, None, "Stars Emblems"),
+    # Camera Crack and Blood Drip were tried and dropped (TessarionAM, 2026-12-16: they looked bad).
 ]
 
 item_table: Dict[str, ItemData] = {

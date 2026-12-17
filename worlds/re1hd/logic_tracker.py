@@ -10,12 +10,12 @@ item. tests/test_logic.py checks this matches the generator's own logic.
 from collections import Counter
 from typing import Iterable, List, Optional, Set, Tuple
 
-from .data import (BOX_ROOMS, DIRECT_ITEMS, DOORS, EITHER_ROOM, EVENT_NAMES, EVENT_SPOT_CHECK, EVENTS,
+from .data import (requirement_met, DIRECT_ITEMS, box_rooms_of, DOORS, EITHER_ROOM, EVENT_NAMES, EVENT_SPOT_CHECK, EVENTS,
                    EXTRA_CHECKS, PICKUPS, START)
 
 
 def _ok(requires: Tuple[str, ...], have: Counter, box: bool, box_gate: bool) -> bool:
-    if any(have[r] <= 0 for r in requires):
+    if not requirement_met(requires, have):
         return False
     if box_gate and requires and any(r not in DIRECT_ITEMS and r not in EVENT_NAMES for r in requires):
         return box
@@ -49,9 +49,10 @@ def closure(received: Iterable[str], active: Set[str], box_gate: bool = True, ch
     have = Counter(received)
     taken: Set[str] = set()
     box = False
+    boxes = box_rooms_of(box_gate)
     while True:
         rooms = reachable_rooms(have, box, box_gate)
-        new_box = box or any(r in rooms for r in BOX_ROOMS)
+        new_box = box or any(r in rooms for r in boxes)
         grew = False
         for room, name, req in EVENTS:
             spot = EVENT_SPOT_CHECK.get(name)

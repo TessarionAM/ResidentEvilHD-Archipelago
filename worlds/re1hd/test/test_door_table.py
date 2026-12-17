@@ -10,6 +10,7 @@ from ..game_data import ROOM_NUMBERS
 NOT_A_LOCK = {
     ("Dark Corridor", "Courtyard Study"): {"Helmet Key"},            # over-constraint; door = Emblem Key
     ("Lab Entrance", "Passage to Heliport"): {"Power Key"},           # escape sequence (GUESS)
+    ("Cell Entrance", "Cell"): {"Power Key"},                         # escape sequence (event 0xDA), 2026-12-15
     ("Lab Elevator Entry", "Elevator to Main Laboratory"): {"Power Key"},
     ("Gallery", "Plant 42 Room"): {"003 Key", "Control Room Key"},   # event door (GUESS)
 }

@@ -280,6 +280,44 @@ def delivery_quantity(game_id: int) -> int:
     return DELIVERY_QUANTITY.get(game_id, 1)
 
 
+# Ammo amounts (TessarionAM, 2026-12-15, option ammo_amounts): each ammo item gives a random amount
+# from 1 up to a maximum - the game's own amount (varied), or a third of it, rounded up (scarce),
+# e.g. Shotgun Shells 1-6 / 1-2 (his example). Rolled from the item's identity (seed, the player
+# whose world it was found in, the location, the item), so the same item always gives the same
+# amount: after a reload, a client restart, and in the "sent you ... (n)" message.
+AMMO_VANILLA, AMMO_RANDOM, AMMO_SCARCE, AMMO_CUSTOM = 0, 1, 2, 3
+
+
+def ammo_range(game_id: int, mode: int, custom=None) -> "Optional[Tuple[int, int]]":
+    """(lowest, highest) for an ammo item, or None (not ammo / vanilla). custom: ammo_amounts
+    custom's {game id: [lowest, highest]} (slot data "ammo_custom"; keys int or str)."""
+    if game_id not in AMMO_IDS:
+        return None
+    if mode == AMMO_CUSTOM:
+        span = (custom or {}).get(game_id) or (custom or {}).get(str(game_id))
+        return (int(span[0]), int(span[1])) if span else None
+    if mode not in (AMMO_RANDOM, AMMO_SCARCE):
+        return None
+    full = delivery_quantity(game_id)
+    return 1, full if mode == AMMO_RANDOM else -(-full // 3)
+
+
+def ammo_amount(game_id: int, mode: int, key: str, custom=None) -> int:
+    """How much this ammo item gives. key identifies the item instance (ammo_key)."""
+    span = ammo_range(game_id, mode, custom)
+    if span is None:
+        return delivery_quantity(game_id)
+    import hashlib
+    roll = int.from_bytes(hashlib.sha256(f"{key}:{game_id}".encode()).digest()[:4], "little")
+    return span[0] + roll % (span[1] - span[0] + 1)
+
+
+def ammo_key(seed: str, slot: int, finder: int, location: int, index: int) -> str:
+    """The identity of one received item. Starting items (location < 0) share a location, so their
+    position in the received list tells them apart."""
+    return f"{seed}:{slot}:{finder}:{location}" + (f":{index}" if location is None or location < 0 else "")
+
+
 # ---------------------------------------------------------------------------
 # ROOMS. The game keeps the current room as two int32s (stage, room) at
 # flags structure -0x3E0 (found by us 2026-11-10, room finder + live watcher;
@@ -418,4 +456,4 @@ AMMO_IDS = {16, 17, 18, 19, 20, 25}             # Grenade, Handgun, Shotgun, Aci
 # ids 7/8/9 (explosive/acid/incendiary, BhdTool's table). Capacities are Claude's estimates
 # (Handgun 15 = the vanilla start; the rest a safe 6); only used when the gun starts empty.
 GUN_CAPACITY = {3: 15, 4: 2, 6: 6, 7: 6, 8: 6, 9: 6, 11: 6, 15: 6}
-INFINITE_AMMO_SECONDS = 20
+INFINITE_AMMO_SECONDS = 60                 # 20 until 2026-12-16 (TessarionAM)

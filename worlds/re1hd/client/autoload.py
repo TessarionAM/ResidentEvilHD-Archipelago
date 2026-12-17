@@ -1,5 +1,5 @@
 """
-Autoload after a death (option autoload_after_death, EXPERIMENTAL; needs autosave).
+Autoload after a death (option autoload_after_death; needs autosave; confirmed in game 2026-11-15).
 
 After Jill dies the game goes back to the title screen. The client then does what picking
 "Load Game" does and loads the autosave slot, so the player is straight back in the last save

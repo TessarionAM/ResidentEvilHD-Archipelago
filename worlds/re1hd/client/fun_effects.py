@@ -4,7 +4,7 @@ game's memory. They need the game in windowed / borderless mode to be seen over 
 
   * fake_crash(pid)   - a real Windows error box worded like the game's own "Fatal error" (the
                         one seen in seed test 4), in a separate thread so nothing waits for it.
-  * shake(pid)        - moves the game window back and forth for about a second, then puts it
+  * shake(pid)        - moves the game window back and forth for about 2.7 seconds, then puts it
                         back exactly where it was.
 The "To Be Continued..." screen lives in overlay.py (it needs the overlay's tkinter thread), and
 the fake item / Death Link messages are plain overlay lines (game_bridge.py).
@@ -74,7 +74,7 @@ def fake_crash(pid: int, after: Optional[Callable[[], None]] = None) -> bool:
     return True
 
 
-def shake_offsets(seconds: float = 1.2, amplitude: int = 16, step: float = 0.016, seed=None):
+def shake_offsets(seconds: float = 2.7, amplitude: int = 16, step: float = 0.016, seed=None):
     """(dx, dy) per frame: a random jolt that dies down, ending at (0, 0)."""
     rnd = random.Random(seed)
     n = max(1, int(seconds / step))
@@ -87,7 +87,7 @@ def shake_offsets(seconds: float = 1.2, amplitude: int = 16, step: float = 0.016
     return out
 
 
-def shake(pid: int, seconds: float = 1.2, amplitude: int = 16) -> bool:
+def shake(pid: int, seconds: float = 2.7, amplitude: int = 16) -> bool:   # 1.2 s + 1.5 s (TessarionAM, 2026-12-15)
     """Shake the game window (background thread). False if the window isn't found."""
     try:
         import ctypes

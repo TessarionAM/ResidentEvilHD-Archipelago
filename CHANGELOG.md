@@ -1,5 +1,137 @@
 # Changelog
 
+## 0.9.35
+
+From players' reports (TessarionAM, 2026-12-15):
+- **Logic: door_lock_randomisation let you into the Courtyard without the Stone & Metal Object.**
+  The gate is two one-way links (into the Garden Shed needs the object, out of it doesn't), and
+  with door locks on, the free one also made the way in free. Seeds with door locks on could put
+  the Stone & Metal Object behind its own gate (TessarionAM's seed did: it was in the Residence).
+  Fixed in the logic and the tracker; a test checks every lock mode.
+- **Door lock randomisation no longer changes the game's own one-way doors** (TessarionAM):
+  Graveyard -> Large Gallery, the three Mirror Corridor doors, the East Wing doorknob door and
+  Concrete Passage 2 -> Kitchen keep their normal one-way locks. Before, a seed could open them both
+  ways, which isn't how the game plays. Fewer doors can carry a lock now: vanilla is 18 with
+  mansion_only and 24 otherwise, at most 34 and 56. The door randomiser tries more lock layouts (40)
+  so coupled doors with regional/full locks still always generate.
+- **Defensive items auto-equip again:** with daggers or batteries but nothing equipped, the client
+  equips one with the game's own equip request, as the game does. After you use one, the same kind
+  goes back on (a stun gun stays a stun gun while you have batteries); otherwise a dagger first.
+- **Window Shake trap** lasts 1.5 s longer (2.7 s); its message now comes after the shake.
+- **Tracker / logic: keys before the Sword Key.** With `item_box_anywhere` on (the default,
+  `save_rooms`), the item box opens at any typewriter - the Dining Room's is reachable from the
+  start with nothing. The logic and the tracker only knew the real item boxes, which all need the
+  Sword Key, so they thought received keys couldn't be used before it (the tracker showed 0 checks
+  with almost every other key). Both now count the typewriter rooms (`save_rooms`) or any room
+  (`anywhere`). New seeds have more varied early items; the tracker is right for old seeds too.
+- **Unlimited defensive items.** A dagger or stun gun left equipped with a count of 0 never ran
+  out (the game only takes one off when the count is above 0). The client now puts an equipped
+  defensive item away when its count is 0, with the game's own function - the same thing the game
+  does when you use the last one.
+- **Duplicate weapons.**
+  - Barry's Magnum and the Assault Shotgun: the game's own copy is taken back the moment you pick
+    it up, like every other check, so you never hold more than you received.
+  - Barry's Lock Pick and Wesker's Master Key: these arrive at the end of their scene, which could
+    be after the client stopped watching, so you kept the game's copy as well as the one you were
+    sent. The client now waits for the scene to end, and a safety check removes any extra copy.
+  - Random starting inventory: a starting weapon (e.g. the Magnum) was given on top of the pool's
+    copy. It's now the pool's copy (that spot gets junk instead).
+  - The Rocket Launcher Brad drops at the Heliport is still never taken back (it's how you beat the
+    final Tyrant).
+- **New option `ammo_amounts`** (default `vanilla`): each ammo item can give a random amount, rolled
+  once per item so it never changes (after a reload too).
+  - `vanilla`: the game's amount (Handgun Magazine 15, shells and rounds 6).
+  - `varied`: 1 up to that (Shotgun Shells 1-6, Handgun Magazine 1-15).
+  - `scarce`: 1 up to a third of it (Shotgun Shells 1-2, Handgun Magazine 1-5).
+  - `custom`: your own [lowest, highest] for each ammo type in `custom_ammo_amounts` (1 to 100),
+    e.g. plentiful handgun ammo and scarce magnum ammo.
+  - On-screen messages show the amount, e.g. "Bob sent you Shotgun Shells (2)".
+- **Filler odds** (TessarionAM): Magnum Rounds 5 -> 3%, Grenade Shells 6 -> 4%, Acid and Incendiary
+  Shells 4 -> 2% each, Green Herb 20 -> 25%, First Aid Spray 6 -> 9%. The template YAML lists them.
+- **Template YAML rewritten in Archipelago's standard format** (TessarionAM): it's now made by
+  Archipelago's own template generator, like every other game's. Each option lists all of its
+  choices with a weight (e.g. `complete_game: 50`, `mansion_escape: 0`), with a description above
+  it. Every option description was rewritten in plain English, and the options are grouped:
+  Victory Conditions, Locations, Items, Start Room, Doors, Death Link, Quality of Life, Traps, Fun
+  Traps (also on the website's options page). `dev/tools/make_template.py` makes it again from
+  options.py. Old-style YAMLs (`goal: complete_game`) still work.
+  In every option the default is the top choice, and ammo types are listed from most common to
+  rarest (Handgun Magazine, Shotgun Shells, Grenade Shells, Magnum Rounds, Acid, Incendiary).
+- **No longer marked experimental:** Boss Rush, the random start room and autoload after death,
+  all confirmed in play. The door randomiser is still marked as being tested.
+
+Logic audit before release (2026-12-16):
+- **The Heliport needs the Fuse Unit.** The Heliport elevator runs on it, but the logic let the
+  Heliport be reached without it, so the Fuse Unit could be placed on the Heliport check itself
+  (2 unbeatable seeds in 150). Fixed; the logic also asks for the Fuse Unit before the Tyrant, so
+  the timed self-destruct escape can always be finished.
+- **No autosave during the self-destruct escape.** Autosave could save in the Lab Item Box Room
+  after the Tyrant, and autoload could then put you back into a countdown you can't finish.
+- **Aqua Ring:** once the water is drained, the door from Aqua Ring Storage to the Aqua Ring Entry
+  is the only way out, and the lock randomiser could lock it from the other side. It's never
+  locked now (older seeds are fixed by the client too). The Aqua Ring Exit door unlocks as soon as
+  you've been in the Control Room or Storage, so leaving by a shortcut after the drain can't cut
+  the area off.
+- **The Cell (Lab)** is only in logic with what the end of the lab needs (it opens during the
+  escape), and one-way links always stay one-way under door locks.
+
+Logic and items (2026-12-16/17):
+- **Bosses need a gun** when `random_starting_inventory` is on: Plant 42, Black Tiger, the Crypt,
+  the Tyrant (Main Laboratory) and Boss Rush. Jill's own Handgun counts otherwise.
+- **`random_start_guaranteed_gun` is now `random_start_guaranteed_weapon`**, and the Combat Knife
+  counts as a weapon. YAMLs with the old name keep working - no need to edit them.
+- **The Heliport check always holds a junk item** and the Signal Rockets are always found
+  elsewhere. The Heliport lift only goes up once, so nothing up there is worth riding it early for.
+  Entering the Passage to Heliport without the Signal Rockets shows a warning.
+- **Skippable checks** (the Greenhouse herbs, Barry's items, the Collar, the Heliport...) always hold
+  plain junk: never a trap or a Stars Emblem.
+- **The Marble Room's two doors are never locked** by the lock randomiser: taking the Living Room's
+  shotgun starts the ceiling-trap scene, which needs those doors as the game has them.
+- **Visual Data Room:** when the lock randomiser puts a key lock on its door, the game only checks
+  that key, so the logic and tracker no longer also ask for the Slide Filter and X-Rays.
+- **New option: Stars Emblems** (off by default). Stars Emblems replace a share of the filler items
+  (`stars_emblems_percentage`, at least 5). Collect `stars_emblems_required` percent of them and you
+  are given the Fuse Unit (the Stone & Metal Object with goal `mansion_escape`), which isn't found
+  anywhere else. Each emblem shows how many more you need; any after that become a junk item.
+
+Fun traps and client:
+- **Traps are paced:** they queue up and play one at a time, at least 10 seconds apart. Room traps
+  (Black and White, Upside Down, 1996, Mirror) wait until you walk into a new room. A Poison Trap
+  waits until a Blue Herb is in logic or in your inventory or item box (new seeds).
+- **Fake Item Trap** messages look exactly like the real ones: "You found your X." for your own
+  world, "X sent you Y." otherwise, in the same colours.
+- **Boss Rush** messages show the boss's name in red.
+- **Long messages wrap** onto a second line instead of being cut off.
+- **Item box records:** putting an item in the last two box slots and taking it out again no longer
+  makes the client think your save is from another seed.
+- **Compactor Room shortcut** waits until Barry's lift scene has played (jumping in before it could
+  freeze Jill).
+- **Key Map shortcuts** also unlock once the client has seen Jill in the room (the Cabin's never
+  unlocked: the game switches its visited flag off again).
+- **New fun traps, each for one room:** Black and White (the screen loses its colour), Upside Down,
+  1996 (4:3, low resolution, CRT scanlines) and Mirror. Black and White replaces the Danger Flash (a YAML's
+  `danger_flash_trap_weight` now sets the Black and White Trap's weight);
+  the red flash now plays with the Critical Damage Trap. If a PC can't show a screen trap, it gets
+  one it can show, and every message names the trap that played.
+- **Fun trap messages come after the trap,** and Archipelago's "sent you" line with them.
+- **Infinite Ammo lasts 60 seconds** (was 20).
+- **/testtrap** reaches every trap; `/testtrap substitute <trap>` shows what a PC that can't show it
+  would get.
+- **On-screen messages no longer flicker** (they were redrawn 10 times a second).
+- **The client loads all its code at start,** so replacing the .apworld while it runs can't break
+  a trap; a trap that can't play is never lost silently.
+- **The log shows how much ammo each delivery gave.**
+- **The Launcher's "Generate Template Options"** now makes the same template layout (default
+  first, ammo in order) as the one in the release.
+
+
+## 0.9.34
+
+- Random start room: Barry's Lock Pick is a normal check again. Barry gives it the first time Jill
+  walks back into the Main Hall (seen in play), even if Lisa killed him in an earlier playthrough.
+- Logic once marked as a guess is now confirmed in play: Falls Area -> Mining Area, the Plant 42
+  room, the Visual Data Room and the Lab elevator.
+
 ## 0.9.33
 
 - Random start beyond the Stone & Metal gate (Mining Area, Cabin, Residence Storeroom): instead of

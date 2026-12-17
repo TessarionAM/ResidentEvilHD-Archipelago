@@ -15,21 +15,24 @@ Supports Jill on Normal difficulty, for the whole game.
 
 **Goals**
 - Escape on the helicopter at the end of the game, or a shorter game ending in the Courtyard.
-- Boss Rush (experimental): the Signal Rockets only come once seven bosses are dead.
+- Boss Rush: the Signal Rockets only come once seven bosses are dead.
+- Stars Emblems: emblems replace some filler; collect enough and you're given the Fuse Unit.
 
 **Randomisers**
 - Door lock randomiser: which key opens which door (Mansion only, per area, or across the whole
   game), with a configurable number of locked doors.
-- Door randomiser (experimental, still being tested): where doors, ladders and lifts lead,
+- Door randomiser (still being tested): where doors, ladders and lifts lead,
   coupled or decoupled.
-- Random starting inventory, and a random starting room (experimental: a random save room).
+- Random starting inventory, and a random starting room (a random save room).
+- Ammo amounts: vanilla, varied (1 up to the normal amount), scarce, or your own range per ammo type.
 - Every seed is checked to be beatable, with a way back from every reachable room.
 
 **Traps and specials**
 - Traps: Damage, Poison, Critical Damage and Ammo Leak.
 - Fun traps: harmless pranks (fake crash, "To Be Continued...", fake item, fake Death Link,
-  window shake, fake self-destruct, danger flash, and the Wrong Door to the Laboratory Cell).
-  Their Archipelago message appears once the prank is over.
+  window shake, fake self-destruct, the Wrong Door to the Laboratory Cell, and one-room screen
+  effects: black and white, upside down, 1996 CRT and mirror). Their Archipelago message appears
+  once the prank is over, and traps are paced so they never pile up.
 - Special items: Infinite Ammo and the Defence Bundle.
 - Death Link.
 
@@ -37,7 +40,7 @@ Supports Jill on Normal difficulty, for the whole game.
 - Received items go to the item box, so nothing is lost when the inventory is full.
 - Open the item box from save rooms or anywhere (F7, a controller button or `/itembox`), with
   automatic sorting.
-- Autosave in save rooms without Ink Ribbons, autoload after a death (experimental), and skipping
+- Autosave in save rooms without Ink Ribbons, autoload after a death, and skipping
   of door animations.
 - A Key Map of every floor in the client: doors coloured by key, Jill's room from her actual
   position, hover details, boss skulls and instant shortcut buttons to visited save rooms.

@@ -31,6 +31,7 @@ TEXT_COLOUR = {"found": "#ffe08a", "sent": "#9fd3ff", "received": "#a6f0a6", "in
                "warning": "#ff9a8a"}
 KEY = "#010203"            # this colour is made fully transparent
 SCREEN = "__screen__"      # queue marker for show_screen
+EXCLUDE = "__exclude__"    # queue marker for exclude_from_capture
 FLASH = "__flash__"        # queue marker for show_flash
 SCREEN_FONT = ("Times New Roman", 54, "italic")
 SCREEN_SMALL = ("Times New Roman", 22, "italic")
@@ -38,9 +39,48 @@ FADE_SECONDS = 0.8
 
 
 # ---------- text (pure, tested) ----------
+WRAP_WIDTH = 880           # px: lines longer than this wrap (TessarionAM, 2026-12-17: text was cut off)
+MAX_ROWS = 10              # rows the window has room for (a wrapped message uses more than one)
 
-def with_quantity(item: str, qty: Optional[int]) -> str:
+
+def wrap_parts(parts, measure, width: int = WRAP_WIDTH):
+    """Split a message's (text, colour) parts into rows no wider than width, breaking at spaces
+    (a single word wider than a row stays whole). Returns [[(text, colour), ...], ...]."""
+    rows, row, used = [], [], 0
+    for text, colour in parts:
+        words = text.split(" ")
+        for n, word in enumerate(words):
+            piece = word if n == len(words) - 1 else word + " "
+            w = measure(piece)
+            if row and used + measure(piece.rstrip()) > width:
+                rows.append(row)
+                row, used = [], 0
+                piece = piece.lstrip()
+                w = measure(piece)
+            if not piece:
+                continue
+            if row and row[-1][1] == colour:
+                row[-1] = (row[-1][0] + piece, colour)
+            else:
+                row.append((piece, colour))
+            used += w
+    if row:
+        rows.append(row)
+    return rows
+
+def with_quantity(item: str, qty) -> str:
+    """qty: an int (shown when above 1), or a str (always shown: a rolled ammo amount, 0.9.35)."""
+    if isinstance(qty, str):
+        return f"{item} ({qty})"
     return f"{item} ({qty})" if qty and qty > 1 else item
+
+
+def _quantity(quantity, name: str, finder, location):
+    """quantity(name, finder, location) - or quantity(name) for the older one-argument form."""
+    try:
+        return quantity(name, finder, location)
+    except TypeError:
+        return quantity(name)
 
 
 # Archipelago's own item colours (its text client / Kivy client): progression = plum, useful =
@@ -80,18 +120,19 @@ def message_parts(args: dict, my_slot: int,
         return None
     if isinstance(net, dict):
         item_id, finder, flags = net.get("item"), net.get("player"), net.get("flags", 0)
+        location = net.get("location")
     else:                                   # NetworkItem(item, location, player, flags)
-        item_id, finder = net[0], net[2]
+        item_id, finder, location = net[0], net[2], net[1]
         flags = net[3] if len(net) > 3 else 0
     name = item_name(item_id, receiving)
     colour = item_colour(flags)
     if receiving == my_slot and finder == my_slot:
-        return "found", [("You found your ", None), (with_quantity(name, quantity(name)), colour), (".", None)]
+        return "found", [("You found your ", None), (with_quantity(name, _quantity(quantity, name, finder, location)), colour), (".", None)]
     if finder == my_slot:
         return "sent", [("You sent ", None), (name, colour), (f" to {player_name(receiving)}.", None)]
     if receiving == my_slot:
         return "received", [(f"{player_name(finder)} sent you ", None),
-                            (with_quantity(name, quantity(name)), colour), (".", None)]
+                            (with_quantity(name, _quantity(quantity, name, finder, location)), colour), (".", None)]
     return None
 
 
@@ -133,6 +174,14 @@ class Overlay:
         self.thread = threading.Thread(target=self._run, name="RE1HD overlay", daemon=True)
         self.thread.start()
 
+    def exclude_from_capture(self, on: bool) -> None:
+        """While a screen-warp trap copies the screen (screen_warp.py), our message windows are kept
+        out of that copy - otherwise their text is copied, flipped and drawn again under the real
+        text (2026-12-16: TessarionAM saw the messages flicker)."""
+        if self.enabled and not self.failed and on != getattr(self, "_excluded", False):
+            self._excluded = on
+            self.q.put((time.time(), EXCLUDE, on))
+
     def show(self, text, kind: str = "info") -> None:
         """text: a string, or [(text, colour or None), ...] (message_parts)."""
         if self.enabled and not self.failed:
@@ -145,7 +194,7 @@ class Overlay:
             self.q.put((time.time(), SCREEN, steps))
 
     def show_flash(self, kind: str) -> None:
-        """Fallback for the Danger Flash Trap (vignette.py is the real one): red frame pulsing ~5 s."""
+        """Fallback for the Critical Damage Trap's danger flash (vignette.py is the real one): red frame pulsing ~5 s."""
         if self.enabled and not self.failed:
             self.q.put((time.time(), FLASH, kind))
 
@@ -161,7 +210,7 @@ class Overlay:
             root.attributes("-topmost", True)
             root.attributes("-transparentcolor", KEY)
             root.configure(bg=KEY)
-            width, height = 900, 40 * MAX_LINES
+            width, height = 900, 38 * MAX_ROWS + 16
             root.geometry(f"{width}x{height}+30+30")
             canvas = tk.Canvas(root, width=width, height=height, bg=KEY, highlightthickness=0)
             canvas.pack()
@@ -173,6 +222,27 @@ class Overlay:
                 hwnd = root.winfo_id()
             _make_click_through(hwnd)
             lines: list = []
+            windows = [hwnd]                     # ours, for exclude_from_capture
+            excluded = [False]
+            drawn = [None]                       # what the canvas shows now (redraw only on change)
+            last_lift = [0.0]
+
+            def affinity(h, on):
+                try:
+                    import ctypes
+                    ctypes.windll.user32.SetWindowDisplayAffinity(h, 0x11 if on else 0)
+                except Exception:
+                    pass
+
+            def own(top):
+                try:
+                    import ctypes
+                    h = ctypes.windll.user32.GetParent(top.winfo_id()) or top.winfo_id()
+                except Exception:
+                    return
+                windows.append(h)
+                if excluded[0]:
+                    affinity(h, True)
             import tkinter.font as tkfont
             measure = tkfont.Font(root=root, family=FONT[0], size=FONT[1], weight=FONT[2]).measure
 
@@ -188,6 +258,7 @@ class Overlay:
                 c = tk.Canvas(top, width=w, height=h, bg="black", highlightthickness=0)
                 c.pack()
                 top.update_idletasks()
+                own(top)
                 try:
                     import ctypes
                     _make_click_through(ctypes.windll.user32.GetParent(top.winfo_id()) or top.winfo_id())
@@ -231,6 +302,7 @@ class Overlay:
                 w, h = root.winfo_screenwidth(), root.winfo_screenheight()
                 top.geometry(f"{w}x{h}+0+0")
                 top.update_idletasks()
+                own(top)
                 try:
                     import ctypes
                     _make_click_through(ctypes.windll.user32.GetParent(top.winfo_id()) or top.winfo_id())
@@ -275,14 +347,33 @@ class Overlay:
                         if entry[1] == FLASH:
                             flash(entry[2])
                             continue
+                        if entry[1] == EXCLUDE:
+                            excluded[0] = entry[2]
+                            for h in windows:
+                                affinity(h, entry[2])
+                            continue
                         lines.append(entry)
                 except queue.Empty:
                     pass
                 lines[:] = [e for e in lines if now - e[0] < SHOW_SECONDS][-MAX_LINES:]
+                if now - last_lift[0] > 0.5:         # stay above other always-on-top windows
+                    last_lift[0] = now
+                    root.attributes("-topmost", True)
+                    root.lift()
+                # 2026-12-16 (TessarionAM: messages flickered): the canvas was cleared and redrawn
+                # 10 times a second; now only when the lines shown change.
+                key = [(e[0], e[1]) for e in lines]
+                if key == drawn[0]:
+                    root.after(100, tick)
+                    return
+                drawn[0] = key
                 canvas.delete("all")
-                for row, (_, kind, text) in enumerate(lines):
-                    y = 8 + row * 38
+                rows = []
+                for _, kind, text in lines:        # long messages wrap onto more rows
                     parts = [(text, None)] if isinstance(text, str) else text
+                    rows += [(kind, r) for r in wrap_parts(parts, measure)]
+                for row, (kind, parts) in enumerate(rows[-MAX_ROWS:]):
+                    y = 8 + row * 38
                     x = 10
                     for part, colour in parts:     # coloured item names (message_parts)
                         for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2), (2, 2)):   # dark outline
@@ -290,7 +381,6 @@ class Overlay:
                         canvas.create_text(x, y, text=part, anchor="nw", font=FONT,
                                            fill=colour or TEXT_COLOUR.get(kind, "#ffffff"))
                         x += measure(part)
-                root.attributes("-topmost", True)
                 root.after(100, tick)
 
             tick()

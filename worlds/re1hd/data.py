@@ -47,9 +47,10 @@ START_ROOMS_MANSION = ("Dining Room", "East Wing Storeroom")
 # Every start is still validated per seed (World._pick_start_room); a room that fails is skipped.
 START_ROOMS_ALL = START_ROOMS_MANSION + ("Mining Area", "Cabin", "Residence Storeroom")
 # With a random start room, Barry's Lock Pick scene happens when Jill first walks back into the Main
-# Hall (the intro replays) - not proven yet, so the check is treated as missable (locked junk; the
-# real Lock Pick stays in the pool).
-START_ROOM_MISSABLE = frozenset({"Main Hall - Lock Pick (Barry)"})
+# Hall (the intro replays). Proven in play (2026-11-15, log 16:51:29), and Barry is still there even
+# after Lisa has killed him in an earlier playthrough (TessarionAM), so since 0.9.34 it's a normal
+# check again. The mechanism stays for any future start-room missable.
+START_ROOM_MISSABLE: frozenset = frozenset()
 # Starts on the far side of the Stone & Metal gate (2026-11-15, TessarionAM's seed: from the
 # Residence he walked Garden Shed -> Roofed Passage, which is free one way, and couldn't get back -
 # the gate is the only way back to the Courtyard, Residence and Caves). TessarionAM (19:15): with
@@ -92,6 +93,19 @@ SHIELD = ("Shield Key",)
 MASKS = ("Mask without eyes", "Mask without a mouth", "Mask without a nose",
          "Mask without eyes, nose, or mouth")
 
+# "A gun" (TessarionAM, 2026-12-16): the bosses the logic relies on can't be beaten with the knife -
+# Plant 42 (for the Helmet Key; V-JOLT isn't an item), the Black Tiger, the Crypt's Crimson Head and
+# the Tyrant. GUN in a requirement list means any one of GUNS; requirement_met() / has_gun() below
+# are what every checker uses (the world's rules, the tracker, the lock randomiser).
+GUN = "A Gun"
+GUNS = ("Handgun", "Shotgun", "Grenade Launcher", "Magnum", "Barry's Magnum", "Assault Shotgun")
+
+
+def requirement_met(requires, have) -> bool:
+    """requires: item names (GUN = any gun); have: a Counter of item names."""
+    return all(any(have[g] > 0 for g in GUNS) if r == GUN else have[r] > 0 for r in requires)
+
+
 DOORS = [
     # --- Mansion 1F ---
     ("Main Hall", "Dining Room", (), False),
@@ -120,7 +134,7 @@ DOORS = [
     # Door scanner: Large Gallery side = Lock Pick, Graveyard side = lock 22 ("locked from the other
     # side"). The Graveyard is also open from the Main Hall, so this must be one-way.
     ("Large Gallery", "Graveyard", LOCKPICK, True),
-    ("Graveyard", "Crypt", ("Golden Arrow",), False),      # CONFIRMED by TessarionAM: Arrowhead opens the crypt
+    ("Graveyard", "Crypt", ("Golden Arrow", GUN), False),      # CONFIRMED by TessarionAM: Arrowhead opens the crypt
     ("East Wing Stairway", "East Wing Storeroom", (), False),
     ("East Wing Stairway", "Deer Room", ARMOR, False),
     ("East Wing Stairway", "Resting Room", (), False),
@@ -388,13 +402,13 @@ DOORS += [
     ("Aqua Ring Storage", "Aqua Ring Entry", (), True),
     ("Residence Central Corridor", "Gallery", ("Gallery Key",), False),
     ("Gallery", "Room 003", ("003 Key",), False),
-    ("Gallery", "Plant 42 Room", ("003 Key", "Red Book", "Insecticide Spray", "Control Room Key"), False),  # GUESS
+    ("Gallery", "Plant 42 Room", ("003 Key", "Red Book", "Insecticide Spray", "Control Room Key", GUN), False),  # confirmed in play (TessarionAM, 2026-11-15)
     # --- Caves (Courtyard B1/B2) ---
     # TessarionAM (2026-11-12): the caves need the Battery (the S&M Object, Square Crank and Sword Key
     # are already on the way here). The three crests were a wrong guess.
     # The ladder down is behind the waterfall, which only stops when the pool is full again: refilled
     # with the crank at the top, then back down by the Battery lift (mapping run 17:28:25 -> 17:29:12).
-    ("Falls Area", "Mining Area", ("Square Crank", BATTERY_LIFT), False),
+    ("Falls Area", "Mining Area", ("Square Crank", BATTERY_LIFT), False),   # confirmed in play (TessarionAM, 2026-11-15)
     ("Mining Area", "Forked Passage", (), False),
     ("Forked Passage", "Generator Room", (), False),
     ("Generator Room", "Enrico Room", (), False),
@@ -402,7 +416,7 @@ DOORS += [
     # Boulder Passages, Spider Room, Straight Passage and Underground Statue Room were in logic
     # without it; Evil Resource: the Mining Area Green Herb also needs the corridor turned)
     ("Mining Area", "Boulder Passage 1", ("Hexagonal Crank",), False),
-    ("Boulder Passage 1", "Spider Room", (), False),
+    ("Boulder Passage 1", "Spider Room", (GUN,), False),      # the Black Tiger
     ("Spider Room", "Straight Passage", (), False),
     ("Straight Passage", "Boulder Passage 2", (), False),
     ("Boulder Passage 2", "Underground Statue Room", (), False),
@@ -427,7 +441,7 @@ DOORS += [
     ("Fountain", "Lab Entrance", MEDALS, False),
     ("Lab Entrance", "Lab Item Box Room", (), False),
     ("Lab Item Box Room", "Lab Stairway", (), False),
-    ("Lab Stairway", "Visual Data Room", ("Slide Filter", "X-Ray 1", "X-Ray 2"), False),   # GUESS
+    ("Lab Stairway", "Visual Data Room", ("Slide Filter", "X-Ray 1", "X-Ray 2"), False),   # confirmed in play (TessarionAM, 2026-11-15)
     ("Lab Stairway", "'O' Room", (), False),
     ("'O' Room", "Operating Room", (), False),
     ("'O' Room", "Morgue", ("Power Key",), False),     # Evil Resource: needs the Key for the Power Area
@@ -435,17 +449,27 @@ DOORS += [
     ("Pass Code Corridor", "X-Ray Room A", (), False),
     ("Pass Code Corridor", "X-Ray Room B", (), False),
     ("Pass Code Corridor", "Cell Entrance", (), False),
-    ("'O' Room", "Lab Elevator Entry", ("Power Key",), False),                     # GUESS
+    ("'O' Room", "Lab Elevator Entry", ("Power Key",), False),                     # confirmed in play (TessarionAM, 2026-11-15)
     ("Lab Elevator Entry", "Lounge Room", (), False),
     ("Lab Elevator Entry", "Power Maze A", (), False),
     ("Power Maze A", "Power Maze B", (), False),
     ("Power Maze B", "Power Control Room", (), False),
-    ("Lab Elevator Entry", "Elevator to Main Laboratory", REACH_MAIN_LAB, False),  # GUESS
-    ("Elevator to Main Laboratory", "Main Laboratory Entrance", (), False),
-    ("Main Laboratory Entrance", "Main Laboratory", (), False),
-    ("Cell Entrance", "Cell", ("Master Key",), False),
+    ("Lab Elevator Entry", "Elevator to Main Laboratory", REACH_MAIN_LAB, False),  # confirmed in play (TessarionAM, 2026-11-15)
+    # 2026-12-16 audit: beating the Tyrant starts the timed self-destruct escape, and the Heliport
+    # elevator needs the Fuse Unit. Logic asks for the Fuse Unit before the Tyrant so the escape can
+    # always be finished (no autosave runs during the escape either - game_bridge._escape_running).
+    ("Elevator to Main Laboratory", "Main Laboratory Entrance", ("Fuse Unit",), False),
+    ("Main Laboratory Entrance", "Main Laboratory", (GUN,), False),       # the Tyrant
+    # The Cell door is electronic (types 10 Master Key + 19, flag 47); type 19 also checks event flag
+    # 0xDA - the same lock as the Passage to Heliport, released in the self-destruct escape (the full
+    # run freed Chris at 18:45, after the Tyrant at 18:42). It used to need only the Master Key, so
+    # the tracker showed the Cell early (TessarionAM, 2026-12-15 11:32).
+    ("Cell Entrance", "Cell", ("Master Key",) + REACH_MAIN_LAB, False),
     ("Lab Entrance", "Passage to Heliport", ("Master Key",) + REACH_MAIN_LAB, False),  # GUESS: opens in the escape
-    ("Passage to Heliport", "Heliport Elevator", (), False),
+    # 2026-12-16 audit: the Heliport elevator runs on the Fuse Unit (FINAL_REQUIRES already said so,
+    # but the Heliport itself was reachable without it, so the Fuse Unit could be placed on the
+    # Heliport check - 2 unbeatable seeds in 150).
+    ("Passage to Heliport", "Heliport Elevator", ("Fuse Unit",), False),
     ("Heliport Elevator", "Heliport", (), False),
 ]
 
@@ -589,6 +613,31 @@ PICKUPS += [
 # after reaching one of these - the logic models that (see BOX_ACCESS in __init__.py).
 BOX_ROOMS = ["Mansion Drug Room", "East Wing Storeroom", "Residence Storeroom", "Mining Area",
              "Cabin", "Altar Stairway Passage", "Lab Item Box Room", "Lounge Room"]
+# The game's 11 typewriter rooms (client/autosave.SAVE_ROOMS), by logic room name. With
+# item_box_anywhere: save_rooms the item box opens in any of them - the Dining Room's typewriter
+# is reachable from the Main Hall with nothing (0.9.35: before, the logic only knew the 8 real item
+# boxes, all behind the Sword Key, so it thought received keys were out of reach until then).
+SAVE_ROOMS_LOGIC = ("Mansion Drug Room", "Dining Room", "East Wing Storeroom", "Mining Area", "Cabin",
+                    "Garbage Compactor Room", "Altar Stairway Passage", "Residence Storeroom",
+                    "Room 003", "Lab Item Box Room", "Lounge Room")
+
+
+def box_gate_for(destination_item_box: bool, box_anywhere: int):
+    """What logic needs before received items can be used.
+    False: nothing (they go to Jill, or the box opens in any room).
+    Otherwise the frozenset of rooms where the item box can be opened: the real item boxes, plus
+    the typewriter rooms with item_box_anywhere: save_rooms (1). box_anywhere 2 = any room."""
+    if not destination_item_box or box_anywhere == 2:
+        return False
+    rooms = set(BOX_ROOMS)
+    if box_anywhere == 1:
+        rooms |= set(SAVE_ROOMS_LOGIC)
+    return frozenset(rooms)
+
+
+def box_rooms_of(box_gate) -> "frozenset":
+    """The box rooms for a box_gate value (True = the real item boxes, as before 0.9.35)."""
+    return box_gate if isinstance(box_gate, frozenset) else frozenset(BOX_ROOMS)
 
 # Goal "complete_game": the helicopter ending. Fire the Signal Rockets at the Heliport
 # (the Fuse Unit restores the power on the way) and beat the Tyrant.
@@ -619,6 +668,9 @@ MISSABLE = {
     # spray from the game (TessarionAM, 2026-11-13); the client sends this check when a spray is used
     "Gallery - Insecticide Spray": "Insecticide Spray",
     "Outside Balcony - Collar (Cerberus)": "Collar",       # the whistle stops working once you have one
+    # The Heliport lift goes up once (TessarionAM, 2026-12-16 20:44): this check always holds junk, so
+    # nothing there is worth riding up for before you have the Signal Rockets to finish.
+    "Heliport - Signal Rockets": "Signal Rockets",
 }
 # Checks that can't be done any more once an item has been received: the tracker drops them.
 GONE_WHEN = {"Outside Balcony - Collar (Cerberus)": "Collar"}
@@ -651,7 +703,7 @@ FINAL_REQUIRES = ("Signal Rockets", "Fuse Unit")
 # BOSS RUSH (TessarionAM, 2026-11-14): the Signal Rockets are locked behind these seven bosses. The
 # client sends BOSS_RUSH_LOCATION once every kill bit is on; that location holds the Signal Rockets.
 # (event name, region, kill bit in the per-enemy kill table, extra requirements)
-# Kill bits: mapping run 2026-11-10, ONE sample each (test plan 04 confirms): EXPERIMENTAL.
+# Kill bits: mapping run 2026-11-10; all seven confirmed in TessarionAM's full Boss Rush seed (2026-11-15).
 BOSSES = [
     ("Crypt Crimson Head Defeated", "Crypt", (0x270, 6), MASKS),      # it wakes when the masks are in
     ("Plant 42 Defeated", "Plant 42 Room", (0x270, 3), ()),

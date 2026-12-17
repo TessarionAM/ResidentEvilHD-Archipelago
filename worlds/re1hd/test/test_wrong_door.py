@@ -773,6 +773,19 @@ class InstantShortcutTest(WrongDoorTest):
         b.tick([])
         self.assertIsNone(b.shortcut_jump)
 
+    def test_compactor_waits_for_barrys_scene(self):
+        """2026-12-16 19:38: a jump into the Compactor Room with Barry's lift scene still to play
+        left Jill with no control."""
+        b = self.bridge()
+        b.tick([])
+        self.set_room(0x307)
+        b.tick([])
+        self.unlocked(b, "Garbage Compactor Room")
+        self.game.mem[FLAGS + 0x249] = 0x08                      # Barry's lift is down
+        self.assertIn("Barry's scene", b.request_shortcut("Garbage Compactor Room"))
+        self.game.mem[FLAGS + 0x249] = 0x00                      # his scene has played
+        self.assertIn("taking Jill to the Garbage Compactor Room", b.request_shortcut("Garbage Compactor Room"))
+
     def test_pressed_again_cancels(self):
         from .test_client import FakeJumper
         b = self.bridge()

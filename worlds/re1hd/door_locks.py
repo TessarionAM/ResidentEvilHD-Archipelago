@@ -19,7 +19,7 @@ Pure Python (no Archipelago imports), so the client can use it too.
 from collections import Counter
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from .data import BOX_ROOMS, DIRECT_ITEMS, DOORS, EVENT_NAMES, EVENTS, FINAL_REQUIRES, FINAL_ROOM, \
+from .data import requirement_met, DIRECT_ITEMS, box_rooms_of, DOORS, EVENT_NAMES, EVENTS, FINAL_REQUIRES, FINAL_ROOM, \
     GOAL_ROOM, MISSABLE, MISSABLE_POOL_ITEMS, PICKUPS, START
 from .door_table import DOOR_TABLE, KEY_ITEMS, ONE_SIDED_LOCKED, ONE_SIDED_OPENER
 from .game_data import ROOM_NUMBERS
@@ -56,15 +56,39 @@ def mode_areas(mode: int) -> List[str]:
     return ["Mansion"] if mode == MANSION_ONLY else ["Mansion", "Residence", "Laboratory"]
 
 
+def _vanilla_one_sided(d: dict) -> bool:
+    """A door the game itself makes one-way (a side of type 21 "opens from this side" / 22 "locked
+    from the other side"), e.g. Graveyard -> Large Gallery."""
+    return any(k & 0x7F in (ONE_SIDED_OPENER, ONE_SIDED_LOCKED) for side in d["sides"].values() if side for k, _f in side)
+
+
+# 2026-12-15 (TessarionAM): the game's own one-way doors keep their vanilla locks under the lock
+# randomiser. Opening them (e.g. Graveyard -> Large Gallery, which the game only opens from the
+# gallery side) surprised players and broke what they know of the game, and the game can lock one
+# again by itself (the Graveyard gate relock of 2026-11-14 was this very door, flag 39). The logic
+# then keeps them one-way exactly as the world lists them.
+# Doors the lock randomiser must never touch (TessarionAM's seed, 2026-12-15 08:36): once the Aqua
+# Ring is drained Jill can't go back up from Aqua Ring Storage, so its door to the Aqua Ring Entry
+# is the only way out. The randomiser had made it "locked from the other side" - a trap.
+# The Marble Room's two doors (TessarionAM's seed, 2026-12-17 10:15): taking the Living Room's
+# shotgun starts the ceiling-trap scene, which locks these doors until Barry comes. A randomised
+# lock already opened (Lock Pick, flag 250) replaced the game's and Jill walked out into the
+# Living Room and was locked in there.
+NEVER_LOCK = frozenset({"40d-410", "109-115", "115-116"})
+
+
 def candidate_doors(mode: int) -> List[str]:
     """Doors the shuffle may lock or unlock in this mode (vanilla locks + open doors that can take one)."""
     areas = mode_areas(mode)
-    return sorted(did for did, d in DOOR_TABLE.items() if (d["shuffle"] or d["new_lock"]) and _area(d) in areas)
+    return sorted(did for did, d in DOOR_TABLE.items()
+                  if (d["shuffle"] or d["new_lock"]) and _area(d) in areas and not _vanilla_one_sided(d)
+                  and did not in NEVER_LOCK)
 
 
 def vanilla_locked(mode: int) -> List[str]:
     areas = mode_areas(mode)
-    return sorted(did for did, d in DOOR_TABLE.items() if d["shuffle"] and _area(d) in areas)
+    return sorted(did for did, d in DOOR_TABLE.items()
+                  if d["shuffle"] and _area(d) in areas and not _vanilla_one_sided(d))
 
 
 def limits(mode: int) -> Tuple[int, int]:
@@ -251,6 +275,12 @@ def _world_dir(a: str, b: str) -> Tuple[int, int]:
     return ROOM_NUMBERS[a], ROOM_NUMBERS[b]
 
 
+# Doors whose puzzle the randomised lock replaces (the game checks only the new lock): Lab Stairway
+# -> Visual Data Room (TessarionAM's seed, 2026-12-17 11:57: with a Power Key lock there he walked in
+# without the Slide Filter, which only arrived at 12:04). The logic asks for the key alone then.
+LOCK_REPLACES_PUZZLE = frozenset({"503-504"})
+
+
 def effective_doors(layout: Dict[str, dict]) -> List[tuple]:
     """data.DOORS with every door of the layout replaced by its per-direction requirement:
     (room A, room B, requirements, one_way). Non-key requirements of the world link (cranks,
@@ -262,6 +292,11 @@ def effective_doors(layout: Dict[str, dict]) -> List[tuple]:
     for did in layout:
         for w in DOOR_TABLE[did]["world"]:
             by_link[(w[0], w[1])] = did
+    # 2026-12-15 (TessarionAM's seed, unbeatable): a link the world lists as two one-way entries,
+    # each with its own requirement (the Stone & Metal gate: Roofed Passage -> Garden Shed needs the
+    # object, Garden Shed -> Roofed Passage doesn't), must only make its own direction. Before, the
+    # free entry also made the reverse direction free, so with door_lock_randomisation on, the logic
+    # let you into the Courtyard without the Stone & Metal Object.
     for a, b, req, one_way in DOORS:
         did = by_link.get((a, b))
         if did is None:
@@ -269,12 +304,20 @@ def effective_doors(layout: Dict[str, dict]) -> List[tuple]:
             continue
         others = tuple(r for r in req if r not in KEY_ITEMS.values())
         sides = layout[did]["sides"]
-        for x, y in ((a, b), (b, a)):
+        # 2026-12-15 audit: a one-way link only ever makes its own direction. The game's own one-way
+        # doors (21/22 sides) aren't lock candidates any more, so a remaining one-way link is one-way
+        # for a reason the lock byte doesn't control - e.g. Aqua Ring Storage -> Entry, whose barrier
+        # is the one-sided door inside the Aqua Ring Entry (flag 44), not door 40d-410's lock.
+        directions = ((a, b),) if one_way else ((a, b), (b, a))
+        for x, y in directions:
             nx, ny = _world_dir(x, y)
             t, _f = sides.get(f"{nx:x}->{ny:x}", [0, 0])
             if t == ONE_SIDED_LOCKED:
                 continue
-            need = others + ((KEY_ITEMS[t],) if t in KEY_ITEMS else ())
+            if did in LOCK_REPLACES_PUZZLE and t in KEY_ITEMS:
+                need = (KEY_ITEMS[t],)       # the new lock is the only barrier left
+            else:
+                need = others + ((KEY_ITEMS[t],) if t in KEY_ITEMS else ())
             out.append((x, y, need, True))
     return out
 
@@ -321,7 +364,7 @@ def apply_to_tracker(layout: Dict[str, dict], shuffle: Optional[dict] = None) ->
 
 # ------------------------------------------------------------------ validation (assumed fill)
 def _ok(req, have: Counter, box: bool, box_gate: bool) -> bool:
-    if any(have[r] <= 0 for r in req):
+    if not requirement_met(req, have):
         return False
     if box_gate and req and any(r not in DIRECT_ITEMS and r not in EVENT_NAMES for r in req):
         return box
@@ -347,6 +390,7 @@ def reachable(doors, have: Counter, box_gate: bool, origin: str = START) -> Tupl
     """(rooms, items incl. events, item box reached) with `have`, like the world's regions."""
     have = Counter(have)
     box = False
+    boxes = box_rooms_of(box_gate)
     doors = with_start(doors, origin)
     while True:
         rooms, changed = {origin}, True     # origin: the start room (random_start_room)
@@ -359,7 +403,7 @@ def reachable(doors, have: Counter, box_gate: bool, origin: str = START) -> Tupl
                 elif not one_way and b in rooms and a not in rooms and _ok(req, have, box, box_gate):
                     rooms.add(a)
                     changed = True
-        new_box = box or any(r in rooms for r in BOX_ROOMS)
+        new_box = box or any(r in rooms for r in boxes)
         grew = False
         for room, name, req in EVENTS:
             if have[name] <= 0 and room in rooms and _ok(req, have, new_box, box_gate):
