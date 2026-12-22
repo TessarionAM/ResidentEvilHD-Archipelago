@@ -6,6 +6,7 @@ for you by other players are delivered straight into the game while you play. No
 mods are needed.
 
 Supports Jill on Normal difficulty, for the whole game.
+[Discord](https://discord.gg/gqPp8NpquU).
 
 ## Features
 
