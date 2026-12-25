@@ -9,6 +9,7 @@ Licence: GPL-3.0.
 
 import logging
 from collections import Counter
+from itertools import permutations, product
 from typing import Any, Dict, Iterable
 
 from BaseClasses import Item, ItemClassification, Region, Tutorial
@@ -16,8 +17,8 @@ from worlds.AutoWorld import WebWorld, World
 from worlds.LauncherComponents import Component, Type, components, launch as launch_component
 
 from .data import box_gate_for, box_rooms_of
-from .data import GUN, GUNS
-from .data import BOSSES, BOSS_RUSH_ITEM, BOSS_RUSH_LOCATION, DIRECT_ITEMS, DOORS, EITHER_ROOM, EVENTS, EVENT_NAMES, KEEP_VANILLA, MISSABLE, MISSABLE_POOL_ITEMS, FINAL_REQUIRES, FINAL_ROOM, GOAL_ROOM, ROOMS, START
+from .data import AMMO, EXTRAS, SECOND_STRENGTH, STRENGTH, roll_guns, GUN_STATS, BOOKS_VANILLA, GALLERY_COLOURS, GALLERY_VANILLA, book_swaps, ANSWER_IN, CLOCK, CLOCK_FILE, CLOCK_TIMES, KNIGHTS, ARSENAL, LAUNCHERS, SAMURAI, ABILITIES, ABILITY_LOCKS, ability_marker, BOSS_SOULS, SOULS_WITH_SHUFFLED_DOORS, CODE_FILES, CODE_NAMES, CODE_WORDS, DOG_FILE, DOG_WAYS, NO_PROGRESSION, with_dogs, GUN, GUN_LICENSE, GUNS, KEYPAD, LICENSE_ON, with_codes
+from .data import BOSSES, BOSS_RUSH_ITEM, BOSS_RUSH_LOCATION, DIRECT_ITEMS, DOCUMENT_AT, DOORS, EITHER_ROOM, EVENTS, EVENT_NAMES, KEEP_VANILLA, MISSABLE, MISSABLE_POOL_ITEMS, POOL_SWAP, RETIRED_CHECKS, FINAL_REQUIRES, FINAL_ROOM, GOAL_ROOM, ROOMS, START
 from .data import GATE_SIDE_STARTS, START_ROOM_MISSABLE, START_ROOMS_ALL, START_ROOMS_MANSION
 from .data import FLAMETHROWER_LOCATIONS
 from .game_data import DELIVERY_QUANTITY, DETECTED_PICKUPS, ROOM_NUMBERS, START_BOX_RIBBONS
@@ -26,7 +27,9 @@ from .locations import BOSS_RUSH_LOCATION_ID, RE1HDLocation, all_location_ids, e
 from .options import NOT_YET_IMPLEMENTED, OPTION_GROUPS, RE1HDOptions
 from . import door_locks, door_shuffle
 
-WORLD_VERSION = "0.9.35"
+WORLD_VERSION = "0.9.36"
+# The door randomiser isn't ready: no seed uses it and nothing mentions it (TessarionAM 2026-12-25). True for our own tests.
+DOOR_RANDOMISER = False
 LOCK_REROLLS = 40         # door randomiser: lock layouts tried before giving up (12 -> 40 on 2026-12-15: the game's one-way doors stay vanilla now, so fewer lock layouts can be joined up)
 # random_start_room: a start needs at least this many locations reachable with nothing (sphere 0).
 # 2026-11-15: a door-randomiser seed starting in the East Wing Storeroom had 1 and Archipelago's
@@ -82,7 +85,7 @@ BOX_ACCESS = "Item Box Access"        # event: you have reached an item box
 # DIRECT_ITEMS (data.py) mirrors game_data.DIRECT_INVENTORY_ITEMS + the Lock Pick.
 
 
-def _rule(requires: Iterable[str], player: int, box_gate: bool = False, direct=DIRECT_ITEMS):
+def _rule(requires: Iterable[str], player: int, box_gate: bool = False, direct=DIRECT_ITEMS, guns=GUNS):
     """Turn a list of required item names into an access rule (None = always open).
     box_gate: received items wait in the item box, so any requirement on an item that isn't
     handed over directly also needs an item box to have been reached."""
@@ -93,7 +96,7 @@ def _rule(requires: Iterable[str], player: int, box_gate: bool = False, direct=D
         requires = requires + (BOX_ACCESS,)
     if GUN in requires:                                  # "A Gun": any one of GUNS
         others = tuple(r for r in requires if r != GUN)
-        return lambda state: state.has_all(others, player) and state.has_any(GUNS, player)
+        return lambda state: state.has_all(others, player) and state.has_any(guns, player)
     return lambda state: state.has_all(requires, player)
 
 
@@ -125,23 +128,28 @@ class RE1HDWorld(World):
 
     def generate_early(self) -> None:
         self.extra_checks_made = 0
+        self.documents: list = []         # this seed's map / file items (data.DOCUMENT_AT)
         # 0.9.33 option names: a value changed from its default carries over to the new option
         o = self.options
+        if o.door_randomisation.value and not DOOR_RANDOMISER:
+            log.warning("%s (%s): door_randomisation isn't available in this version, so it is off.", self.player_name, self.game)
+            o.door_randomisation.value = 0
         if o.random_start_guaranteed_gun.value != o.random_start_guaranteed_gun.default:
             o.random_start_guaranteed_weapon.value = o.random_start_guaranteed_gun.value
-        if o.danger_flash_trap_weight.value != o.danger_flash_trap_weight.default:
-            o.black_and_white_trap_weight.value = o.danger_flash_trap_weight.value
         if self.options.ammo_amounts.value == self.options.ammo_amounts.option_custom:
             from Options import OptionError
             from .options import CustomAmmoAmounts
             bad = CustomAmmoAmounts.problems(self.options.custom_ammo_amounts.value)
             if bad:
                 raise OptionError(f"{self.player_name} ({self.game}): custom_ammo_amounts: " + "; ".join(bad))
+        self.arsenal = self._pick_arsenal()
+        self.guns = roll_guns(self.random) if self.options.random_gun_stats.value else {}
         # Starting item box (TessarionAM, 2026-11-11): the First Aid Spray becomes a random item, the
         # 3 Ink Ribbons become 99 - or another random item when autosave is on.
         spray = self.get_filler_item_name()
         ribbon = self.get_filler_item_name() if self.options.autosave.value else None
-        as_box = lambda name: [item_table[name].game_id, DELIVERY_QUANTITY.get(item_table[name].game_id, 1)]
+        as_box = lambda name: [item_table[name].game_id, self.guns.get(item_table[name].game_id, {}).get("clip")
+                               or DELIVERY_QUANTITY.get(item_table[name].game_id, 1)]
         self.start_box = [as_box(spray), as_box(ribbon) if ribbon else [68, START_BOX_RIBBONS]]
         # Stars Emblems (2026-12-16)
         self.emblem_reward, self.emblems_total, self.emblems_required = None, 0, 0
@@ -160,6 +168,12 @@ class RE1HDWorld(World):
             self.boss_rush = False
         self.door_layout = {}
         self.door_shuffle = {}
+        self.codes: Dict[str, str] = self._pick_codes()
+        self.dogs: Dict[str, str] = self._pick_dogs()
+        self.puzzles: Dict[str, list] = self._pick_puzzles()
+        self.abilities: tuple = self._pick_abilities()
+        self.extras: tuple = tuple(n for n, o in zip(EXTRAS, (self.options.second_strength_upgrade,
+                                                              self.options.first_aid_training)) if o.value)
         self._pick_start_room()
         for name in NOT_YET_IMPLEMENTED:
             if getattr(self.options, name).value:
@@ -201,11 +215,164 @@ class RE1HDWorld(World):
 
     def _validation_inputs(self):
         items, locs = door_locks.simple_progression()
+        items += list(CODE_FILES) if self.codes else []
+        items += [DOG_FILE] if self.dogs else []
+        items += self._puzzle_files()
+        items += [GUN_LICENSE] if self.options.gun_license.value else []
+        items += [*self.abilities, *self._souls()]
+        if self.arsenal:
+            items = [i for i in items if i not in ARSENAL or i in self.arsenal] + [SAMURAI] * (SAMURAI in self.arsenal)
         locs = [loc for loc in locs if loc[0] not in self.missable]
         goal = self.options.goal.value == self.options.goal.option_complete_game
         box_gate = self._box_gate()
         everything = self.options.accessibility.value != self.options.accessibility.option_minimal
         return items, locs, goal, box_gate, everything
+
+    def _doors(self, layout):
+        """The doors with this seed's locks and laboratory codes."""
+        doors = door_locks.effective_doors(layout)
+        doors = with_codes(doors) if self.codes else doors
+        return with_dogs(doors) if self.dogs else doors
+
+    def _markers(self):
+        return ((LICENSE_ON,) if self.options.gun_license.value else ()) + tuple(
+            ability_marker(n) for n in (*self.abilities, *self._souls(), *((KEYPAD,) if self.codes else ()),
+                                        *self._puzzle_marks(),
+                                        *((SAMURAI,) if SAMURAI in self.arsenal else ())))
+
+    def _souls(self) -> tuple:
+        """The boss souls this seed uses (data.SOULS_WITH_SHUFFLED_DOORS)."""
+        if not self.options.boss_souls.value:
+            return ()
+        return SOULS_WITH_SHUFFLED_DOORS if self.options.door_randomisation.value else tuple(BOSS_SOULS)
+
+    def _pick_abilities(self) -> tuple:
+        """The abilities this seed uses. With doors leading elsewhere the ladders and the places Jill
+        can't leave aren't where the client looks for them, so they are off then."""
+        on = tuple(n for n, o in zip(ABILITIES, (self.options.strength_upgrade, self.options.climbing_gear)) if o.value)
+        if on and self.options.door_randomisation.value:
+            log.warning("%s (%s): strength_upgrade and climbing_gear are off - they need door_randomisation off.",
+                        self.player_name, self.game)
+            return ()
+        return on
+
+    def _puzzle(self, name: str) -> bool:
+        return bool(self.options.random_puzzles.value.get(name))
+
+    def _pick_codes(self) -> Dict[str, str]:
+        """laboratory_codes: the keypad's 4 digits, the computer's name and password, the doors'
+        passwords ({} = the game's own). The answers are in items (data.CODE_FILES), so it needs the
+        files in the pool; with doors leading elsewhere the rooms they guard aren't the same."""
+        if not self._puzzle("laboratory_codes"):
+            return {}
+        for name, why in (("files_and_notes", not self.options.files_and_notes.value),
+                          ("door_randomisation", bool(self.options.door_randomisation.value))):
+            if why:
+                log.warning("%s (%s): random_puzzles: laboratory_codes is off - it needs files_and_notes on.",
+                            self.player_name, self.game)
+                return {}
+        digits = "".join(str(self.random.randint(0, 9)) for _ in range(4))
+        while digits == "8462":
+            digits = "".join(str(self.random.randint(0, 9)) for _ in range(4))
+        words = self.random.sample(CODE_WORDS, 2)
+        return {"keypad": digits, "name": self.random.choice(CODE_NAMES), "password": words[0],
+                "door1": words[1], "door2": "MOLE"}      # door2 opens nothing, client/lab_codes.py
+
+    def _pick_dogs(self) -> Dict[str, str]:
+        """dog_statues: the way each of the two dogs must look ({} = the game's own: north and west)."""
+        if not self._puzzle("dog_statues"):
+            return {}
+        if not self.options.files_and_notes.value or self.options.door_randomisation.value:
+            log.warning("%s (%s): random_puzzles: dog_statues is off - it needs files_and_notes on.",
+                        self.player_name, self.game)
+            return {}
+        ways = [(b, r) for b in DOG_WAYS for r in DOG_WAYS if b != r and (b, r) != ("North", "West")]
+        return dict(zip(("blue", "red"), self.random.choice(ways)))
+
+    def _pick_puzzles(self) -> Dict[str, list]:
+        """armor_room: the order of the four knights (client/armor_room.py: the last comes by itself);
+        dining_room_clock: where the long and the short hand go; large_gallery: the colours; room_003_books: how the books
+        stand at first. Never the game's own answer, nor the clock as it stands."""
+        o = self.options
+        on = [n for n, option in (("knights", "armor_room"), ("clock", "dining_room_clock")) if self._puzzle(option)]
+        if on and not o.files_and_notes.value:
+            log.warning("%s (%s): random_puzzles: armor_room and dining_room_clock are off - they need files_and_notes on.",
+                        self.player_name, self.game)
+            on = []
+        out = {}
+        if "knights" in on:
+            out["knights"] = self.random.choice([list(p) for p in permutations(range(4)) if p != (3, 2, 1, 0)])
+        if "clock" in on:
+            out["clock"] = self.random.choice([[a, b] for a in CLOCK_TIMES for b in CLOCK_TIMES
+                                               if (a, b) not in ((12, 6), (12, 12))])
+        if self._puzzle("large_gallery"):
+            out["gallery"] = self.random.choice([list(c) for c in product(*GALLERY_COLOURS) if c != GALLERY_VANILLA])
+        if self._puzzle("room_003_books"):                       # never fewer swaps than the normal game's three
+            books = [[*p[:3], 0, *p[3:]] for p in permutations(range(1, 7))]
+            out["books"] = self.random.choice([b for b in books if tuple(b) != BOOKS_VANILLA and book_swaps(b) >= 3])
+        return out
+
+    def _puzzle_marks(self) -> tuple:
+        return (KNIGHTS,) * ("knights" in self.puzzles) + (CLOCK,) * ("clock" in self.puzzles)
+
+    def _puzzle_files(self) -> list:
+        return [ANSWER_IN[m] for m in self._puzzle_marks()]
+
+    def _where(self, file: str) -> list:
+        """[whose world ("" = this one), the room or place] where a file with an answer lies. [] when it isn't lying
+        anywhere (a starting item)."""
+        for loc in self.multiworld.get_filled_locations():
+            if loc.item.name == file and loc.item.player == self.player and loc.address is not None:
+                if loc.player != self.player:
+                    return [self.multiworld.get_player_name(loc.player), loc.name]
+                return ["", loc.name.split(" - ")[0]]
+        return []
+
+    def _dog_sign(self) -> list:
+        """What the signpost at the two dogs says: where the diary with the answer is (TessarionAM 2026-12-24)."""
+        return self._where(DOG_FILE) if self.dogs else []
+
+    def _clock_picture(self) -> list:
+        """The same for the picture of the two knights by the clock (TessarionAM 2026-12-24 21:08: "making the picture of
+        the swords give the hint for the clock puzzle file")."""
+        return self._where(CLOCK_FILE) if "clock" in self.puzzles else []
+
+    def _hint(self, item: str, loc) -> list:
+        """What the client needs to say it and to tell the server: [item, whose world ("" = this one), the place, the
+        player whose world it is, the location's id]."""
+        mine = loc.player == self.player
+        return [item, "" if mine else self.multiworld.get_player_name(loc.player), loc.name, loc.player, loc.address]
+
+    def _hints(self) -> dict:
+        """hint_files: {"files": {file: _hint}, "enrico": _hint of the Hexagonal Crank, "forest": ...}, {} = off (hints.py)."""
+        if not self.options.hint_files.value:
+            return {}
+        from . import hints
+        from .items import item_table
+        spots = hints.spots(self)
+        taken = {*(CODE_FILES if self.codes else ()), *((DOG_FILE,) if self.dogs else ()),
+                 *self._puzzle_files()}
+        files = [d for d in self.documents if d in hints.THEMES and d not in taken]
+        good = {n: s for n, s in spots.items()
+                if n in files or (n not in taken and n not in self.documents and n not in (hints.CRANK, "Stars Emblem")
+                                  and (s[0][1].item.advancement or item_table[n].group == "Weapons"
+                                       and item_table[n].kind == ItemClassification.useful))}
+        import random as _random                       # its own dice: fill_slot_data may be asked twice
+        said = hints.people({n: spots.get(n, ()) for _room, items in hints.PEOPLE.values() for n in items})
+        good = {n: s for n, s in good.items() if n not in {item for item, _loc in said.values()}}
+        for who, (room, _items) in hints.PEOPLE.items():
+            if who not in said:                        # as a file that lies in that room would be
+                good[who] = [(hints.sphere_of(self, room), None)]
+        chosen = hints.pick([*files, *(w for w in hints.PEOPLE if w not in said)], good, _random.Random(f"{self.multiworld.seed}-{self.player}-hints"))
+        out = {"files": {f: self._hint(item, loc) for f, (item, loc) in chosen.items() if f in files}}
+        out.update({who: self._hint(*said.get(who) or chosen[who]) for who in hints.PEOPLE if who in said or who in chosen})
+        if spots.get(hints.CRANK):
+            out["enrico"] = self._hint(hints.CRANK, spots[hints.CRANK][0][1])
+        if self.dogs and spots.get(DOG_FILE):          # what the signpost says anyway (_dog_sign)
+            out["sign"] = self._hint(DOG_FILE, spots[DOG_FILE][0][1])
+        if "clock" in self.puzzles and spots.get(CLOCK_FILE):          # and the picture by the clock (_clock_picture)
+            out["picture"] = self._hint(CLOCK_FILE, spots[CLOCK_FILE][0][1])
+        return out
 
     def _check_start(self):
         """The finished doors, measured from self.start_room, with the same check each door mode
@@ -214,7 +381,7 @@ class RE1HDWorld(World):
         it's what rules out e.g. the Mansion Drug Room, left behind a one-way door)."""
         import random as _random
         items, locs, goal, box_gate, everything = self._validation_inputs()
-        base = door_locks.effective_doors(self.door_layout)
+        base = self._doors(self.door_layout)
         doors = door_shuffle.connections(self.door_shuffle, base)
         n = door_locks.start_locations(doors, locs, box_gate, self.start_room)
         if n < MIN_START_LOCATIONS:
@@ -223,15 +390,48 @@ class RE1HDWorld(World):
             sim = _random.Random(self.random.getrandbits(64))
             if self.door_layout and not self.door_shuffle:
                 reason = door_locks.check_layout(self.door_layout, items, locs, goal, box_gate, sim,
-                                                 everything=everything, origin=self.start_room)
+                                                 self._markers(), everything=everything,
+                                                 doors=self._doors(self.door_layout), origin=self.start_room)
             else:
                 reason = door_shuffle.check(self.door_shuffle, base, items, locs, goal, box_gate, sim,
-                                            everything=everything, origin=self.start_room)
+                                            self._markers(), everything=everything, origin=self.start_room)
             if reason:
                 return reason
         return None
 
     def _make_doors(self) -> None:
+        self._make_doors_inner()
+        self._open_box_path()
+
+    def _box_at_start(self, shuffle):
+        """Door randomiser: its doors lead elsewhere, so the box path can't be made by opening a
+        door - a shuffle without an item box reachable at the start (no items) is re-rolled."""
+        targets = box_gate_for(True, self.options.item_box_anywhere.value)
+        if not targets:
+            return None
+        doors = door_locks.with_start(door_shuffle.connections(shuffle, self._doors(self.door_layout)),
+                                      self.start_room)
+        rooms, _h, _b = door_locks.reachable(doors, Counter(), False, self.start_room)
+        return None if any(r in rooms for r in targets) else "no item box reachable at the start"
+
+    def _open_box_path(self) -> None:
+        """TessarionAM 2026-12-20: on every seed an item box must be reachable from the start with no
+        items, door locks or not. If none is, the doors on the shortest way there are opened
+        (door_locks.box_path; the client writes them open like any other lock layout)."""
+        from Options import OptionError
+        self.box_path_doors = []
+        targets = box_gate_for(True, self.options.item_box_anywhere.value)
+        if not targets or self.door_shuffle:
+            return                     # the box opens in any room / the door randomiser checked it itself
+        try:
+            dids = door_locks.box_path(self.door_layout, self.start_room, targets, self.door_shuffle)
+        except door_locks.LayoutError as exc:
+            raise OptionError(f"{self.player_name} ({self.game}): {exc}") from exc
+        if dids:
+            self.door_layout = door_locks.open_box_path(self.door_layout, dids)
+            self.box_path_doors = dids
+
+    def _make_doors_inner(self) -> None:
         """Door locks, then where the doors lead (door randomiser, 2026-11-12). Both are checked
         with a simulated fill before they're accepted; if no door layout fits a lock layout, the
         locks are rolled again (up to LOCK_REROLLS times)."""
@@ -248,13 +448,14 @@ class RE1HDWorld(World):
             self._make_locks(items, locs, goal, box_gate, everything, sim)
             if not shuffle_mode:
                 return
-            base = door_locks.effective_doors(self.door_layout)
+            base = self._doors(self.door_layout)
             try:
                 self.door_shuffle = door_shuffle.make_layout(
                     shuffle_mode, self.random, base_doors=base, origin=origin,
                     validate=lambda lay: (
                         None if self._start_ok(door_shuffle.connections(lay, base)) else "too few checks at the start")
-                    or door_shuffle.check(lay, base, items, locs, goal, box_gate, sim,
+                    or self._box_at_start(lay)
+                    or door_shuffle.check(lay, base, items, locs, goal, box_gate, sim, self._markers(),
                                           everything=everything, origin=origin))
                 return
             except door_shuffle.ShuffleError as exc:
@@ -272,24 +473,62 @@ class RE1HDWorld(World):
                 origin = self.start_room
                 # the same check as from the Main Hall, measured from the start room
                 validate = lambda lay: (
-                    None if self._start_ok(door_locks.effective_doors(lay)) else "too few checks at the start"
-                ) or door_locks.check_layout(lay, items, locs, goal, box_gate, sim, everything=everything,
-                                             origin=origin)
+                    None if self._start_ok(self._doors(lay)) else "too few checks at the start"
+                ) or door_locks.check_layout(lay, items, locs, goal, box_gate, sim, self._markers(),
+                                             everything=everything, doors=self._doors(lay), origin=origin)
                 self.door_layout = door_locks.make_layout(mode, count, self.random, validate=validate,
                                                           origin=origin)
             except door_locks.LayoutError as exc:
                 raise OptionError(f"{self.player_name} ({self.game}): {exc}") from exc
 
     def _rule(self, requires):
-        return _rule(self._gun_free(requires), self.player, bool(self._box_gate()), DIRECT_ITEMS)
+        return _rule(self._gun_free(requires), self.player, bool(self._box_gate()), DIRECT_ITEMS, self._guns())
+
+    def _guns(self) -> tuple:
+        """Everything that is "a gun" in this seed (the Samurai Edge only where the arsenal has it)."""
+        return GUNS + ((SAMURAI,) if SAMURAI in self.arsenal else ())
+
+    def _pick_arsenal(self) -> tuple:
+        """random_arsenal: the guns of this seed, () = all as normal. One of them always takes ammo, and Jill's own
+        Handgun is one of them unless random_starting_inventory takes it away."""
+        count = self.options.random_arsenal.value
+        if not count:
+            return ()
+        picks = [] if self.options.random_starting_inventory.value else ["Handgun"]
+        left = [g for g in ARSENAL if g not in picks]
+        self.random.shuffle(left)
+        if not picks:
+            picks = [next(g for g in left if ARSENAL[g])]
+            left.remove(picks[0])
+        return tuple(g for g in ARSENAL if g in picks + left[:count - len(picks)])
+
+    def _fits(self, name: str) -> str:
+        """An ammo item for a gun this seed doesn't have becomes one for a gun it has."""
+        if not self.arsenal or name not in AMMO:
+            return name
+        good = [a for a in AMMO if any(a in ARSENAL[g] for g in self.arsenal)]
+        return name if name in good else self.random.choice(good)
+
+    def _arm(self, pool) -> None:
+        """random_arsenal: the pool's guns are the arsenal's, one of each."""
+        for i, item in enumerate(pool):
+            if (item.name in ARSENAL and item.name not in self.arsenal) or item.name in LAUNCHERS:
+                pool[i] = self.create_item(self.get_filler_item_name())
 
     def _gun_free(self, requires):
-        """Without random_starting_inventory Jill starts with her own Handgun (not an item in the
+        """The Gun License (option) is part of "a gun".
+        Without random_starting_inventory Jill starts with her own Handgun (not an item in the
         multiworld), so "a gun" is always met. The door/lock checks don't get this, which only
         makes them stricter."""
+        answers = {*((KEYPAD,) if self.codes else ()), *self._puzzle_marks()}
+        requires = tuple(ANSWER_IN.get(r, r) for r in requires if r not in ANSWER_IN or r in answers)
+        requires = tuple(r for r in requires if (r not in ABILITIES or r in self.abilities)
+                         and (r not in BOSS_SOULS or r in self._souls()))
+        if GUN in requires and self.options.gun_license.value:
+            requires += (GUN_LICENSE,)
         if not self.options.random_starting_inventory.value:
             return tuple(r for r in requires if r != GUN)
-        return tuple(requires)
+        return requires
 
     def _box_gate(self):
         """False, or the rooms where received items can be taken out of the item box
@@ -309,7 +548,7 @@ class RE1HDWorld(World):
             names[(a, b)] += 1
             n = names[(a, b)]
             return f"{a} -> {b}" + (f" ({n})" if n > 1 else "")
-        doors = door_shuffle.connections(self.door_shuffle, door_locks.effective_doors(self.door_layout))
+        doors = door_shuffle.connections(self.door_shuffle, self._doors(self.door_layout))
         doors = door_locks.with_start(doors, self.start_room)
         for a, b, requires, one_way in doors:
             rule = self._rule(requires)
@@ -318,6 +557,8 @@ class RE1HDWorld(World):
                 regions[b].connect(regions[a], name(b, a), rule)
 
         for name, data in location_table.items():
+            if name in RETIRED_CHECKS:
+                continue                # gone from the game (its item is a pool item instead)
             region = regions[data.room]
             if self.is_check(name) and name in self.missable:
                 # missable: a real check (sent when it happens) that always gives junk
@@ -325,6 +566,8 @@ class RE1HDWorld(World):
                 loc.place_locked_item(self.create_item(self.get_filler_item_name()))
             elif self.is_check(name):
                 loc = RE1HDLocation(self.player, name, data.code, region)
+                if name in NO_PROGRESSION:
+                    loc.item_rule = lambda item: not item.advancement
             else:
                 # Not detectable by the client yet: stays vanilla. An event location
                 # holding its normal item, so logic knows the player will have it.
@@ -354,7 +597,10 @@ class RE1HDWorld(World):
             if rule:
                 loc.access_rule = rule
             region.locations.append(loc)
-            self.extra_checks_made += 1
+            if name in DOCUMENT_AT:
+                self.documents.append(DOCUMENT_AT[name])       # the map / file itself goes into the pool
+            else:
+                self.extra_checks_made += 1
 
         # World events (e.g. the Armor Key spot has been used).
         for room, name, requires in EVENTS:
@@ -378,8 +624,11 @@ class RE1HDWorld(World):
             loc = RE1HDLocation(self.player, BOSS_RUSH_LOCATION, BOSS_RUSH_LOCATION_ID, menu)
             names, player = [b[0] for b in BOSSES], self.player
             gun = GUN in self._gun_free((GUN,))
-            loc.access_rule = lambda state, names=names, player=player, gun=gun: (
-                state.has_all(names, player) and (not gun or state.has_any(GUNS, player)))
+            # the license and the souls (options): the boss must be there, and be beatable
+            names = names + [GUN_LICENSE] * bool(self.options.gun_license.value) + (
+                list(self._souls()))
+            loc.access_rule = lambda state, names=names, player=player, gun=gun, guns=self._guns(): (
+                state.has_all(names, player) and (not gun or state.has_any(guns, player)))
             loc.place_locked_item(self.create_item(BOSS_RUSH_ITEM))
             menu.locations.append(loc)
 
@@ -409,10 +658,17 @@ class RE1HDWorld(World):
 
     def create_item(self, name: str) -> RE1HDItem:
         data = item_table[name]
-        return RE1HDItem(name, data.kind, data.code, self.player)
+        kind = data.kind
+        if (name in CODE_FILES and getattr(self, "codes", None)) or (
+                name == DOG_FILE and getattr(self, "dogs", None)) or (
+                getattr(self, "puzzles", None) and name in self._puzzle_files()):
+            kind = ItemClassification.progression       # it holds an answer the logic needs
+        if name == SAMURAI and SAMURAI in getattr(self, "arsenal", ()):
+            kind = ItemClassification.progression       # "a gun"
+        return RE1HDItem(name, kind, data.code, self.player)
 
     def is_check(self, location_name: str) -> bool:
-        if location_name in KEEP_VANILLA:
+        if location_name in KEEP_VANILLA or location_name in RETIRED_CHECKS:
             return False
         return not self.options.only_detected_pickups.value or location_name in DETECTED_PICKUPS
 
@@ -430,9 +686,11 @@ class RE1HDWorld(World):
 
     def create_items(self) -> None:
         # The pool is exactly the vanilla contents of every location that is a check, plus one
-        # junk item for every extra check (maps, room entries: they have no vanilla item).
-        pool = [self.create_item(d.vanilla_item) for name, d in location_table.items() if self.is_check(name)]
+        # junk item for every room entry; the maps and files are items themselves (2026-12-22).
+        pool = [self.create_item(POOL_SWAP.get(d.vanilla_item, d.vanilla_item) or self.get_filler_item_name())
+                for name, d in location_table.items() if self.is_check(name)]
         pool += [self.create_item(self.get_filler_item_name()) for _ in range(self.extra_checks_made)]
+        pool += [self.create_item(name) for name in self.documents]
 
         def swap_junk(new_name: str) -> bool:
             """Replace one junk item with new_name. False if there's no junk left (never
@@ -453,6 +711,21 @@ class RE1HDWorld(World):
                         break
         for name in MISSABLE_POOL_ITEMS:
             swap_junk(name)
+        if self.arsenal:
+            self._arm(pool)
+        extra = ([GUN_LICENSE] if self.options.gun_license.value else []) + list(self.abilities) + (
+            list(self._souls()))
+        for name in extra:
+            if not swap_junk(name):                 # no junk left to replace: she starts with it
+                self.multiworld.push_precollected(self.create_item(name))
+        for name in self.extras:                    # nothing needs these: without junk to replace they are left out
+            if name == SECOND_STRENGTH:
+                if swap_junk(STRENGTH):
+                    # the logic only ever counts on one of the two
+                    second = next(n for n, it in enumerate(pool) if it.name == STRENGTH)
+                    pool[second].classification = ItemClassification.useful
+            else:
+                swap_junk(name)
         # The Broken Flamethrower goes below Barry's cave lift, before Lisa's door (data.DOORS):
         # the lift doesn't go back up, so it must be found down there (TessarionAM, 2026-11-15).
         spots = [n for n in FLAMETHROWER_LOCATIONS if self.is_check(n) and n not in self.missable]
@@ -478,23 +751,24 @@ class RE1HDWorld(World):
         if self.options.random_starting_inventory.value:
             # Jill's Handgun and Combat Knife go into the pool (replacing junk) and she starts
             # with two random items instead. With no junk to replace she simply keeps the weapon.
-            for weapon in ("Handgun", "Combat Knife"):
+            armed = lambda name: not self.arsenal or name not in ARSENAL or name in self.arsenal
+            for weapon in filter(armed, ("Handgun", "Combat Knife")):
                 if not swap_junk(weapon):
                     self.multiworld.push_precollected(self.create_item(weapon))
             if self.options.random_start_guaranteed_weapon.value:
                 # Seed test 3 started with a First Aid Spray + Handgun Magazine: nothing to fight with.
                 # 2026-12-16 (TessarionAM): a weapon, so the knife counts too.
-                first = self.random.choice(START_GUNS + ("Combat Knife",))
-                second = self.random.choice([c for c in START_ITEM_CHOICES if c != first])
+                first = self.random.choice([*filter(armed, START_GUNS), "Combat Knife"])
+                second = self.random.choice([c for c in filter(armed, START_ITEM_CHOICES) if c != first])
                 picks = [first, second]
             else:
-                picks = self.random.sample(START_ITEM_CHOICES, 2)
+                picks = self.random.sample([*filter(armed, START_ITEM_CHOICES)], 2)
             # a weapon Jill already keeps (no junk to swap it for) isn't picked a second time
             kept = {i.name for i in self.multiworld.precollected_items[self.player]}
             if kept & set(picks) & START_WEAPONS:
                 spare = [c for c in START_ITEM_CHOICES if c not in START_WEAPONS and c not in picks]
                 picks = [p if p not in kept or p not in START_WEAPONS else self.random.choice(spare) for p in picks]
-            for name in picks:
+            for name in map(self._fits, picks):
                 self.multiworld.push_precollected(self.create_item(name))
                 # 0.9.35 (players' report, 2026-12-15: duplicate weapons): a starting weapon is the
                 # pool's copy, not an extra one - otherwise a Magnum start also finds a second
@@ -511,17 +785,17 @@ class RE1HDWorld(World):
         weights = {"Damage Trap": o.damage_trap_weight.value,
                    "Poison Trap": o.poison_trap_weight.value,
                    "Critical Damage Trap": o.critical_damage_trap_weight.value,
-                   "Ammo Leak Trap": o.ammo_leak_trap_weight.value}
+                   "Ammo Leak Trap": o.ammo_leak_trap_weight.value,
+                   "Crimson Head Trap": o.crimson_head_trap_weight.value}
         self._replace_junk(pool, traps, weights)
         # Fun traps (2026-11-12): their own small share; the Fake Crash at most once per seed.
         self._replace_junk(pool, o.fun_trap_percentage.value,
                            {"Fake Crash Trap": o.fake_crash_trap_weight.value,
                             "To Be Continued Trap": o.to_be_continued_trap_weight.value,
                             "Fake Item Trap": o.fake_item_trap_weight.value,
-                            "Fake Death Link Trap": o.fake_death_link_trap_weight.value,
-                            "Window Shake Trap": o.window_shake_trap_weight.value,
-                            "Self-Destruct Trap": o.self_destruct_trap_weight.value,
-                            "Black and White Trap": o.black_and_white_trap_weight.value,
+                            # only with somebody else to have died (TessarionAM 2026-12-24)
+                            "Fake Death Link Trap": (o.fake_death_link_trap_weight.value
+                                                     if self.multiworld.players > 1 else 0),
                             "Wrong Door Trap": o.wrong_door_trap_weight.value,
                             "Upside Down Trap": o.upside_down_trap_weight.value,
                             "1996 Trap": o.retro_1996_trap_weight.value,
@@ -531,6 +805,8 @@ class RE1HDWorld(World):
         self._replace_junk(pool, o.special_item_percentage.value,
                            {"Infinite Ammo (60s)": o.infinite_ammo_weight.value,
                             "Defence Bundle": o.defence_bundle_weight.value})
+        if self.arsenal:
+            pool = [it if self._fits(it.name) == it.name else self.create_item(self._fits(it.name)) for it in pool]
         self.multiworld.itempool += pool
 
     def _add_emblems(self, pool) -> None:
@@ -568,6 +844,12 @@ class RE1HDWorld(World):
     def write_spoiler_header(self, spoiler_handle) -> None:
         if self.options.random_start_room.value:
             spoiler_handle.write(f"Start Room ({self.player_name}): {self.start_room}\n")
+        if self.arsenal:
+            spoiler_handle.write(f"Random Arsenal ({self.player_name}): {', '.join(self.arsenal)}\n")
+        for item, stats in self.guns.items():
+            words = [f"{stat} {value}{'' if stat == 'clip' else '%'}" for stat, value in stats.items() if stat != "bonus"]
+            words += [stats["bonus"]] if "bonus" in stats else []
+            spoiler_handle.write(f"{GUN_STATS[item]['name']} ({self.player_name}): {', '.join(words)}\n")
         if self.emblem_reward:
             spoiler_handle.write(f"Stars Emblems ({self.player_name}): {self.emblems_required} of "
                                  f"{self.emblems_total} give the {self.emblem_reward}\n")
@@ -578,7 +860,7 @@ class RE1HDWorld(World):
     def get_filler_item_name(self) -> str:
         # TessarionAM's list (2026-11-10), weighted (2026-11-11): healing and ammo.
         names = list(FILLER_WEIGHTS)
-        return self.random.choices(names, weights=[FILLER_WEIGHTS[n] for n in names])[0]
+        return self._fits(self.random.choices(names, weights=[FILLER_WEIGHTS[n] for n in names])[0])
 
     def fill_slot_data(self) -> Dict[str, Any]:
         return {
@@ -591,7 +873,7 @@ class RE1HDWorld(World):
                                    "received_item_destination", "start_with_sword_key",
                                    "random_starting_inventory",
                                    "damage_trap_amount", "damage_trap_can_kill", "death_link",
-                                   "death_link_effect", "door_skip", "autosave", "autosave_slot", "autoload_after_death", "item_box_auto_sort", "key_map_shortcuts", "item_box_anywhere", "item_box_button", "game_resolution", "ammo_amounts",
+                                   "death_link_effect", "door_skip", "autosave", "autosave_slot", "autoload_after_death", "item_box_auto_sort", "key_map_shortcuts", "item_box_anywhere", "item_box_button", "game_resolution", "ammo_amounts", "manual_reload",
                                    "borderless_fullscreen"),
             "start_box": self.start_box,
             "door_lock_randomisation": self.options.door_lock_randomisation.value,
@@ -606,6 +888,35 @@ class RE1HDWorld(World):
             # beyond the Stone & Metal gate: the client keeps the gate open from the start
             # (data.GATE_SIDE_STARTS)
             "gate_open": int(self.start_room in GATE_SIDE_STARTS),
+            # 0.9.36: the client turns the Crimson Head trigger (+0x2F6.7) on at game start. Only
+            # for seeds without the Cerberus' Collar check (older seeds still have that check).
+            "crimson_trigger": 1,
+            # 2026-12-22: maps and files are items; older seeds don't have this and work as before
+            "documents": sorted(self.documents),
+            "gun_license": self.options.gun_license.value,
+            "abilities": list(self.abilities),
+            "extras": list(self.extras),
+            "boss_souls": self.options.boss_souls.value,
+            "souls": list(self._souls()),
+            "lab_codes": dict(self.codes),
+            "dog_statues": dict(self.dogs),
+            "dog_sign": self._dog_sign(),
+            "clock_picture": self._clock_picture(),
+            "puzzles": dict(self.puzzles),
+            "guns": {str(item): dict(stats) for item, stats in self.guns.items()},
+            "hints": self._hints(),
+            "arsenal": list(self.arsenal),
+            "tyrant_stalker": self.options.tyrant_stalker.value,
+            "tyrant_stalker_down_time": self.options.tyrant_stalker_down_time.value,
+            # 2026-12-20: the client loads the Crimson Head model everywhere only when the seed has them
+            "crimson_head_traps": int(self.options.crimson_head_trap_weight.value > 0
+                                      and self.options.trap_percentage.value > 0),
+            "main_hall_defence": self.options.main_hall_defence.value,
+            # 0.9.36 enemy randomiser: the client builds each room's swaps from this seed
+            # (client/enemy_rando.plan); empty = off
+            "enemy_seed": (f"{self.multiworld.seed}-{self.player}"
+                           if self.options.enemy_randomiser.value else ""),
+            "enemy_mode": self.options.enemy_randomiser.current_key,
             # Stars Emblems: the client gives the reward once it has received `required` emblems
             # Poison Traps wait until a Blue Herb is in logic (TessarionAM, 2026-12-17): this world's
             # checks that hold one of this player's Blue Herbs

@@ -12,6 +12,8 @@ from typing import Dict, NamedTuple, Optional
 
 from BaseClasses import Item, ItemClassification as IC
 
+from .data import DOCUMENTS, GUN_LICENSE, INSIGNIA_KEY
+
 BASE_ID = 1_302_000_000   # arbitrary unique-looking range for this game
 
 
@@ -134,13 +136,15 @@ _ITEMS = [
     ("To Be Continued Trap", T, None, "Fun Traps"),
     ("Fake Item Trap", T, None, "Fun Traps"),
     ("Fake Death Link Trap", T, None, "Fun Traps"),
-    ("Window Shake Trap", T, None, "Fun Traps"),
+    ("Window Shake Trap", T, None, "Retired"),       # scrapped 2026-12-24 23:55 (never placed)
     # Missable (TessarionAM, 2026-11-12): Richard drops it in the Attic only if you saved him.
     ("Assault Shotgun", P, 13, "Weapons"),        # BhdTool id 13, comes loaded with 10 shells
-    ("Self-Destruct Trap", T, None, "Fun Traps"),
+    ("Self-Destruct Trap", T, None, "Retired"),       # scrapped 2026-12-24 20:36 (never placed)
     # 2026-12-16 (TessarionAM): was the Danger Flash Trap (its red flash now plays with the Critical
     # Damage Trap). Same slot, so the item id stays the same.
-    ("Black and White Trap", T, None, "Fun Traps"),
+    # 2026-12-20 17:47 (TessarionAM): the Black and White Trap is scrapped. The slot stays so later
+    # item ids don't move; it is never placed (RETIRED_ITEMS).
+    ("Black and White Trap", T, None, "Retired"),
     # Missable: Brad drops it at the Heliport only if the Tyrant shows up (Barry alive).
     ("Rocket Launcher", U, 10, "Weapons"),        # BhdTool id 10
     # Fun trap (TessarionAM, 2026-11-12): the next door Jill opens takes her somewhere far away.
@@ -153,6 +157,42 @@ _ITEMS = [
     # (the Stone & Metal Object with goal mansion_escape). No game item: the client counts them.
     ("Stars Emblem", IC.progression_skip_balancing, None, "Stars Emblems"),
     # Camera Crack and Blood Drip were tried and dropped (TessarionAM, 2026-12-16: they looked bad).
+    # 2026-12-20: the Hidden Wardrobe's key (key type 11). Appended LAST: item IDs are positions here.
+    ("Closet Key", P, 62, "Keys"),
+    # 2026-12-20: in-game traps (client/crimson_trap.py, client/filters.py). Appended last.
+    ("Crimson Head Trap", T, None, "Traps"),
+    ("Fish Eye Trap", T, None, "Retired"),       # scrapped 2026-12-20 17:47 (never placed)
+    ("Motion Blur Trap", T, None, "Retired"),       # scrapped 2026-12-25 (never in a release)
+    # 2026-12-20 15:41 (TessarionAM: "I also got the other rocket launcher which we should include as a
+    # random item drop ... change its ammo though to 4 shots"): item 5, the "Once again" bonus launcher
+    # (his "Once again" box held {5, 1}, 15:32:49). Delivered with 4 rockets (game_data.DELIVERY_QUANTITY).
+    # 2026-12-21 (TessarionAM): game item 5 is the Samurai Edge (BhdTool "Unlimited Samurai Edge"), not a
+    # rocket launcher - renamed. 30 rounds (15 before 2026-12-23); the client turns its unlimited ammo off.
+    ("Samurai Edge", U, 5, "Weapons"),
+    # 2026-12-22 (TessarionAM): the maps and files are items. No inventory item: the client shows the map /
+    # puts the file in the File menu (client/documents.py). Pseudo ids 9100 + flag number - 464.
+] + [(_name, U if _n < 480 else F, 9100 + _n - 464, "Maps" if _n < 480 else "Files")
+     for _name, _n in DOCUMENTS.items()] + [
+    # 2026-12-22 (TessarionAM): the Courtyard Study's key (key type 12), see data.INSIGNIA_KEY
+    (INSIGNIA_KEY, P, 63, "Keys"),
+    # 2026-12-22 18:42 (TessarionAM): options gun_license and boss_souls. No inventory item (the client acts).
+    (GUN_LICENSE, P, 9201, "Abilities"),
+    ("Yawn's Soul", P, 9202, "Boss Souls"),
+    ("Black Tiger's Soul", P, 9203, "Boss Souls"),
+    # 2026-12-22 19:16 (TessarionAM): options strength_upgrade and climbing_gear, see data.ABILITY_DOORS
+    ("Strength Upgrade", P, 9204, "Abilities"),
+    ("Climbing Gear", P, 9205, "Abilities"),
+    # 2026-12-24 (TessarionAM: "I would like the rest of them included"): the other five bosses' souls
+    ("Crypt Crimson Head's Soul", P, 9206, "Boss Souls"),
+    ("Plant 42's Soul", P, 9207, "Boss Souls"),
+    ("Neptune's Soul", P, 9208, "Boss Souls"),
+    ("Lisa Trevor's Soul", P, 9209, "Boss Souls"),
+    ("Tyrant's Soul", P, 9210, "Boss Souls"),
+    # 2026-12-24 (TessarionAM: "the 4 shots we was supposed to give it"): game item 14, 4 rockets (client/ammo_shown.py)
+    ("Bonus Rocket Launcher", U, 14, "Weapons"),
+    # 2026-12-24 23:55 (TessarionAM): option first_aid_training, client/herbs.py
+    ("First Aid Training", U, 9211, "Abilities"),
+    # append new items HERE (item IDs are positions in this list)
 ]
 
 item_table: Dict[str, ItemData] = {
@@ -160,6 +200,22 @@ item_table: Dict[str, ItemData] = {
     for i, (name, kind, game_id, group) in enumerate(_ITEMS)
 }
 
+
+def is_document(game_id: Optional[int]) -> bool:
+    """A map or a file (items since 2026-12-22): our own number, no inventory item."""
+    return game_id is not None and 9100 <= game_id < 9200
+
+
+def no_inventory_item(game_id: Optional[int]) -> bool:
+    """Maps, files, the Gun License, boss souls: received, but nothing to put in the box."""
+    return game_id is not None and 9100 <= game_id < 9300
+
+
+# scrapped items: their ids stay reserved, nothing places them and they're in no group
+RETIRED_ITEMS = frozenset({"Black and White Trap", "Fish Eye Trap", "Self-Destruct Trap", "Window Shake Trap",
+                           "Motion Blur Trap"})
+
 item_name_groups = {}
 for _name, _data in item_table.items():
-    item_name_groups.setdefault(_data.group, set()).add(_name)
+    if _name not in RETIRED_ITEMS:
+        item_name_groups.setdefault(_data.group, set()).add(_name)

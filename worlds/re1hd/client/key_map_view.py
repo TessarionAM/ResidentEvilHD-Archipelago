@@ -41,6 +41,9 @@ def measure(text, size, bold=False):
     return float(tex.width), float(tex.height)
 
 
+PICTURES = {}        # boss name -> texture, once drawn from the player's game (item_tracker_view.py)
+
+
 def draw(group, ops, ox, oy, height, pulses=None):
     """Add the shapes to a Kivy InstructionGroup. Shapes use y going down from the top of the
     widget; Kivy's y goes up from (ox, oy). "pulse" rects share one Color, added to pulses so the
@@ -57,6 +60,12 @@ def draw(group, ops, ox, oy, height, pulses=None):
             group.add(pulse_colour)
             _k, _c, x, y, w, h = op
             group.add(Rectangle(pos=(ox + x, top - y - h), size=(w, h)))
+            continue
+        if kind == "picture":
+            _k, name, x, y, side = op
+            if name in PICTURES:
+                group.add(Color(1, 1, 1, 1))
+                group.add(Rectangle(texture=PICTURES[name], pos=(ox + x, top - y - side), size=(side, side)))
             continue
         group.add(Color(*op[1]))
         if kind == "rect":
@@ -133,11 +142,11 @@ class KeyMapView(BoxLayout):
         # Shortcuts (TessarionAM, 2026-11-13): unlocked by visiting the room; key_map_shortcuts in the YAML
         # 2026-11-14: one per typewriter room (11), so two rows of buttons with short labels
         from .shortcuts import LABELS, ORDER
-        self.shortcut_row = BoxLayout(size_hint_y=None, height=60)
+        # 2026-12-22 (TessarionAM: "adjust the Key Map shortcuts so they fit evenly"): 11 buttons left one of
+        # 2 x 6 places empty; the "Shortcuts" label now takes the first place, so both rows are full
+        self.shortcut_row = grid = GridLayout(cols=(len(ORDER) + 2) // 2, spacing=2, size_hint_y=None, height=60)
         self.shortcut_buttons = {}
-        self.shortcut_row.add_widget(Label(text="Shortcuts:", size_hint_x=None, width=90))
-        grid = GridLayout(cols=(len(ORDER) + 1) // 2, spacing=2)
-        self.shortcut_row.add_widget(grid)
+        grid.add_widget(Label(text="[b]Shortcuts[/b]", markup=True))
         self.shortcut_labels = {n: LABELS.get(n, n) for n in ORDER}
         for name in ORDER:
             b = Button(text=self.shortcut_labels[name], disabled=True, font_size="12sp")
@@ -192,11 +201,12 @@ class KeyMapView(BoxLayout):
         self.redraw()
 
     def update(self, received, active, checked, box_gate, current_room, unlocked=(), number=None, pos=None,
-               discovered=None, bosses=None):
+               discovered=None, bosses=None, stalker=None):
         """current_room: our name for the game's room; number + pos: the game's room number and
         Jill's x, y, z - they say which map room (and floor) she's really in (map_position)."""
         self.state = map_state(received, active, checked, box_gate, unlocked, discovered)
         self.bosses = dict(bosses) if bosses is not None else None      # Boss Rush skulls
+        self.stalker = stalker                                          # (room number, name, down) or None
         now = time.monotonic()
         if number != self._number:
             # v0.9.9 (TessarionAM): for a moment after a door the game still holds Jill's position from
@@ -242,13 +252,14 @@ class KeyMapView(BoxLayout):
         here = self.here if self.floor == self.jill_floor else []
         bosses = getattr(self, "bosses", None)
         sig = (self.floor, repr(self.state), tuple(c.size), tuple(c.pos), self.current_room, tuple(here),
-               self.highlight, repr(bosses))
+               self.highlight, repr(bosses), repr(getattr(self, "stalker", None)), len(PICTURES))
         if sig == self._drawn and not force:
             return
         self._drawn = sig
         self.scene = map_render.build(self.floor, self.state, c.width, c.height, self.current_room,
                                       measure, self.highlight, here=here if self.here else None,
-                                      bosses=bosses)
+                                      bosses=bosses, stalker=getattr(self, "stalker", None),
+                                      pictures=frozenset(PICTURES))
         c.base.clear()
         self._pulses = []
         draw(c.base, self.scene.ops, c.x, c.y, c.height, self._pulses)

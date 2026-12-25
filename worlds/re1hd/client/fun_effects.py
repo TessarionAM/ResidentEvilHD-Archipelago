@@ -4,8 +4,6 @@ game's memory. They need the game in windowed / borderless mode to be seen over 
 
   * fake_crash(pid)   - a real Windows error box worded like the game's own "Fatal error" (the
                         one seen in seed test 4), in a separate thread so nothing waits for it.
-  * shake(pid)        - moves the game window back and forth for about 2.7 seconds, then puts it
-                        back exactly where it was.
 The "To Be Continued..." screen lives in overlay.py (it needs the overlay's tkinter thread), and
 the fake item / Death Link messages are plain overlay lines (game_bridge.py).
 Everything here fails silently off Windows (tests) or when the window can't be found.
@@ -13,7 +11,6 @@ Everything here fails silently off Windows (tests) or when the window can't be f
 from __future__ import annotations
 
 import logging
-import random
 import threading
 import time
 from typing import Callable, Optional
@@ -74,43 +71,3 @@ def fake_crash(pid: int, after: Optional[Callable[[], None]] = None) -> bool:
     return True
 
 
-def shake_offsets(seconds: float = 2.7, amplitude: int = 16, step: float = 0.016, seed=None):
-    """(dx, dy) per frame: a random jolt that dies down, ending at (0, 0)."""
-    rnd = random.Random(seed)
-    n = max(1, int(seconds / step))
-    out = []
-    for i in range(n):
-        fade = 1.0 - i / n
-        a = amplitude * fade
-        out.append((int(rnd.uniform(-a, a)), int(rnd.uniform(-a, a) * 0.6)))
-    out.append((0, 0))
-    return out
-
-
-def shake(pid: int, seconds: float = 2.7, amplitude: int = 16) -> bool:   # 1.2 s + 1.5 s (TessarionAM, 2026-12-15)
-    """Shake the game window (background thread). False if the window isn't found."""
-    try:
-        import ctypes
-        from ctypes import wintypes
-        from .window_mode import find_game_window
-        user32 = ctypes.windll.user32
-    except Exception:
-        return False
-    hwnd = find_game_window(pid)
-    if not hwnd:
-        return False
-    r = wintypes.RECT()
-    user32.GetWindowRect(hwnd, ctypes.byref(r))
-    x0, y0 = r.left, r.top
-    SWP = 0x0001 | 0x0004 | 0x0010                    # NOSIZE | NOZORDER | NOACTIVATE
-
-    def run():
-        try:
-            for dx, dy in shake_offsets(seconds, amplitude):
-                user32.SetWindowPos(hwnd, None, x0 + dx, y0 + dy, 0, 0, SWP)
-                time.sleep(0.016)
-        finally:
-            user32.SetWindowPos(hwnd, None, x0, y0, 0, 0, SWP)
-
-    threading.Thread(target=run, name="RE1HD shake", daemon=True).start()
-    return True

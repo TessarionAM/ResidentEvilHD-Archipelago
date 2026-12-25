@@ -32,7 +32,7 @@ LAYOUT (slot_data["door_shuffle"]): {"mode": "coupled"|"decoupled",
 from collections import Counter
 from typing import Dict, List, Optional, Set, Tuple
 
-from .data import START
+from .data import ABILITIES, BOSS_SOULS, GUN, GUN_ON_CHECKS, START
 from .door_table import DOOR_TABLE
 from .game_data import ROOM_NUMBERS
 
@@ -181,11 +181,18 @@ def _groups(base_doors: Optional[List[tuple]], keep: Set[str] = frozenset(), ori
     return group, of, group[origin]
 
 
+def _shuffled_base(base_doors: List[tuple]) -> List[tuple]:
+    """The doors as they count once they are shuffled: the abilities are off then, and the gun for the
+    boss in data.GUN_ON_CHECKS rooms is asked for by the checks in there instead."""
+    return [(a, b, tuple(r for r in req if r not in ABILITIES and r not in BOSS_SOULS and not (r == GUN and b in GUN_ON_CHECKS)), o)
+            for a, b, req, o in base_doors]
+
+
 def needs(base_doors: Optional[List[tuple]]) -> Dict[End, Optional[tuple]]:
     """What going out through each end needs (sorted tuple; () = nothing), or None if that side
     is locked from this side (can't be used)."""
     need: Dict[Tuple[str, str], tuple] = {}
-    for a, b, req, one_way in (base_doors or []):
+    for a, b, req, one_way in _shuffled_base(base_doors or []):
         need.setdefault((a, b), tuple(sorted(req)))
         if not one_way:
             need.setdefault((b, a), tuple(sorted(req)))
@@ -414,6 +421,7 @@ def connections(layout, base_doors: List[tuple]) -> List[tuple]:
     if not layout:
         return list(base_doors)
     need: Dict[Tuple[str, str], tuple] = {}
+    base_doors = _shuffled_base(base_doors)
     for a, b, req, one_way in base_doors:
         need.setdefault((a, b), tuple(req))
         if not one_way:

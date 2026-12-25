@@ -6,7 +6,7 @@ Kivy markup: [b]bold[/b], [color=rrggbb]...[/color].
 from collections import Counter
 from typing import Dict, Iterable, List, Optional, Set
 
-from .data import DOORS, EXTRA_CHECKS, PICKUPS
+from .data import DOORS, EXTRA_CHECKS, has_item, in_use, PICKUPS
 from .logic_tracker import closure, in_logic, reachable_rooms
 
 # One colour per key, used in the Tracker tab and on the drawn Key Map. v0.9.2: TessarionAM picked the
@@ -16,6 +16,8 @@ KEY_COLOURS: Dict[str, str] = {
     "Armor Key": "7cc8ff",        # light blue (TessarionAM)
     "Shield Key": "d9620b",       # dark orange (TessarionAM)
     "Helmet Key": "9b4dff",       # purple (TessarionAM)
+    "Royal Insignia Key": "b8912f", # old gold (2026-12-22)
+    "Closet Key": "a5dcec",       # light blue, the hue of the key itself (TessarionAM, 2026-12-22)
     "Lock Pick": "ffb3d1",        # baby pink (TessarionAM)
     "Master Key": "ffffff",       # white
     "Power Key": "14b8a6",        # teal
@@ -25,57 +27,89 @@ KEY_COLOURS: Dict[str, str] = {
     "Control Room Key": "00e5ff", # cyan (v0.9.3: royal blue was too close to the dark blue ordinary doors)
 }
 KEY_NAMES: Dict[str, str] = {"Book of Curses": "Sword Key"}   # item name -> name players know
-GREY, GREEN = "808080", "70d070"
+GREY, GREEN, RED = "808080", "70d070", "e06060"
 
 _ROOM_OF: Dict[str, str] = {name: room for room, name, _i, _r in PICKUPS}
 _ROOM_OF.update({name: room for _c, room, name, _r in EXTRA_CHECKS})
+# Logic doors the Key Map draws as two doors with a map-only room between them:
+# drawn pair -> (logic pair, opens from (None = the door's own locks), unlock flags).
+# Aqua Ring Storage -> Aqua Ring Entry is the Storage's door into the Exit (0x40D's far part; its
+# own locks, if the seed gives it any) and then the Exit's one-sided door (unlock flag 44, which the
+# client sets once Jill reaches the Control Room or Storage) - TessarionAM 2026-12-18: shown blue
+# when it was still locked.
+SPLIT_DOORS = {
+    frozenset(("Aqua Ring Entry", "Aqua Ring Exit")): (("Aqua Ring Storage", "Aqua Ring Entry"),
+                                                       "Aqua Ring Storage", (44,)),
+    frozenset(("Aqua Ring Exit", "Aqua Ring Storage")): (("Aqua Ring Storage", "Aqua Ring Entry"), None, ()),
+}
+# checks listed under the room you find them in, where that isn't the logic room they hang off
+SHOWN_IN = {"Aqua Ring Exit - Magnum Rounds": "Aqua Ring Exit",
+            # the self-defence file pops up at the first defensive item picked up, anywhere
+            "First Self-Defence Item - Note": "First Self-Defence Item",
+            "Northern Corridor - File": "Tea Room"}
 
 
 def drop_gone(active: Set[str], checked: Set[str], received: Iterable[str]) -> Set[str]:
     """Checks the game won't let you do any more once you hold an item (data.GONE_WHEN, e.g. the
     Cerberus' Collar once a Collar was received) leave the tracker - unless already done."""
-    from .data import GONE_WHEN
+    from .data import GONE_WHEN, GONE_WHEN_CHECKED
     have = set(received)
-    return {n for n in active if n in checked or GONE_WHEN.get(n) not in have}
+    return {n for n in active if n in checked or
+            (GONE_WHEN.get(n) not in have and GONE_WHEN_CHECKED.get(n) not in checked)}
 
 
-def boss_lines(bosses: Optional[Dict[str, bool]]) -> List[str]:
-    """Boss Rush (2026-11-15, TessarionAM): which bosses are dead and which are left.
-    bosses = the client's bosses_dead (boss event name -> dead); None = Boss Rush is off."""
-    if bosses is None:
-        return []
-    from .data import BOSSES
-    dead = [name for name, *_r in BOSSES if bosses.get(name)]
-    lines = [f"[b]Boss Rush: {len(dead)} of {len(BOSSES)} defeated[/b]"
-             + ("" if bosses else f"   [color={GREY}](load your game to read them)[/color]")]
-    for name, room, *_r in BOSSES:
-        label = name.replace(" Defeated", "")
-        if bosses.get(name):
-            lines.append(f"[color={GREEN}]{label}: defeated[/color]")
-        else:
-            lines.append(f"{label}: left ({room})")
-    return lines + [""]
+# TessarionAM 2026-12-25 02:06: "in sub-category's like Mansion, Residence etc". The names are the Key Map's drawings'.
+AREAS = ("Mansion", "Courtyard", "Caves", "Residence", "Aqua Ring", "Altar", "Laboratory")
+ANYWHERE = "Anywhere"
+_AREA: Dict[str, str] = {}
+
+
+def area_of(name: str) -> str:
+    """The part of the game a check is in."""
+    if SHOWN_IN.get(name) == "First Self-Defence Item":
+        return ANYWHERE
+    room = _ROOM_OF.get(name, "")
+    if room not in _AREA:
+        from .map_layout import FLOORS
+        floor = floor_of(room)
+        title = FLOORS[floor][0] if floor >= 0 else ""             # "Mansion 1F"
+        # the lifts to the Heliport and the Main Laboratory are on no drawing
+        _AREA[room] = next((a for a in AREAS if title.startswith(a)), "Laboratory")
+    return _AREA[room]
+
+
+NOTHING = "Nothing in logic right now. If you think you're stuck, report it with your client log (see the README)."
+
+
+def header(text: str) -> str:
+    return f"[b][u][size=18sp]{text}[/size][/u][/b]"           # the client's text is 15sp; 20% bigger
 
 
 def tracker_text(received: Iterable[str], active: Set[str], checked: Set[str], box_gate: bool,
                  bosses: Optional[Dict[str, bool]] = None) -> str:
-    received = list(received)
-    reachable = in_logic(received, active, checked, box_gate)
-    lines = [f"[b]Checks you can do now: {len(reachable)}[/b]   "
-             f"(done {len(checked)} of {len(active)})", ""]
-    lines = boss_lines(bosses) + lines
-    by_room: Dict[str, List[str]] = {}
-    for name in reachable:
-        by_room.setdefault(_ROOM_OF.get(name, "?"), []).append(name.split(" - ", 1)[-1])
-    for room in sorted(by_room):
-        lines.append(f"[b]{room}[/b]: " + ", ".join(by_room[room]))
+    """The Tracker tab: plain text, no keys (TessarionAM 2026-12-25 02:53, after two drawn versions he didn't like); the
+    headers bold, underlined and 20% bigger, the room names bold (02:58)."""
+    reachable = in_logic(list(received), active, checked, box_gate)
+    lines = []
+    if bosses is not None:
+        from .data import BOSSES
+        dead = sum(bool(bosses.get(name)) for name, *_r in BOSSES)
+        lines += [f"{header('Boss Rush')}   {dead} of {len(BOSSES)} dead"] if bosses else [header("Boss Rush"), "Load your game to see the bosses."]
+        lines += [f"[b]{name.replace(' Defeated', '')} ({room})[/b]: {'Dead' if bosses.get(name) else 'Alive'}"
+                  for name, room, *_r in BOSSES] if bosses else []
+        lines.append("")
+    lines.append(f"{header('Checks you can do now')}   {len(reachable)}   (done {len(active & checked)} of {len(active)})")
     if not reachable:
-        lines.append("Nothing in logic right now. If you think you're stuck, report it with your client log (see the README).")
-    have = Counter(received)
-    lines += ["", "[b]Keys[/b]"]
-    for key, colour in KEY_COLOURS.items():
-        mark = f"[color={GREEN}]have[/color]" if have[key] else f"[color={GREY}]not yet[/color]"
-        lines.append(f"[color={colour}]{key}[/color]: {mark}")
+        lines.append(NOTHING)
+    areas: Dict[str, Dict[str, List[str]]] = {}
+    for name in reachable:
+        by_room = areas.setdefault(area_of(name), {})
+        by_room.setdefault(SHOWN_IN.get(name) or _ROOM_OF.get(name, "?"), []).append(name.split(" - ", 1)[-1])
+    for area in (*AREAS, ANYWHERE):
+        if area in areas:
+            mine = {n for n in active if area_of(n) == area}
+            lines += ["", f"{header(area)}   {sum(map(len, areas[area].values()))}   (done {len(mine & checked)} of {len(mine)})"]
+            lines += [f"[b]{room}[/b]: " + ", ".join(names) for room, names in sorted(areas[area].items())]
     return "\n".join(lines)
 
 
@@ -224,17 +258,18 @@ def map_state(received: Iterable[str], active: Set[str], checked: Set[str], box_
     unlocked = set(unlocked)
     flag_map = unlock_flags()
 
-    def info(req, pair=None, **kw):
+    def info(req, pair=None, flags=None, **kw):
         keys = [r for r in req if r in KEY_COLOURS]
-        needs = _needs(req)
+        needs = [r for r in _needs(req) if in_use(r, have)]
         opens = [r[len(OPENS_FROM):] for r in req if r.startswith(OPENS_FROM)]
         kind = "key" if keys else "item" if needs else "one_sided" if opens else "open"
-        flags = flag_map.get(pair) if pair is not None else None
+        if flags is None:
+            flags = flag_map.get(pair) if pair is not None else None
         if kind != "open" and flags and flags <= unlocked:
             kw["was"] = kind
             kind = "unlocked"
         d = dict(kind=kind, key=keys[0] if keys else None, needs=needs, opens_from=opens,
-                 ok=all(have[r] > 0 for r in needs), missing=[r for r in needs if have[r] <= 0])
+                 ok=all(has_item(r, have) for r in needs), missing=[r for r in needs if not has_item(r, have)])
         if pair is not None:
             leads = _shuffle_lines(pair, discovered)
             if leads:
@@ -248,6 +283,18 @@ def map_state(received: Iterable[str], active: Set[str], checked: Set[str], box_
         for x, y, hz, a, b in fdoors:
             pair = frozenset((logic_room(a) or a, logic_room(b) or b))
             placed.add(pair)
+            split = SPLIT_DOORS.get(frozenset((a, b)))
+            if split is not None:
+                # one logic door drawn as two (see SPLIT_DOORS)
+                real = frozenset(split[0])
+                req = tuple(r for r in _DOOR_REQ.get(real, ()) if not r.startswith(OPENS_FROM))
+                if split[1] is not None:
+                    req, flags = (OPENS_FROM + split[1],), set(split[2])
+                else:
+                    flags = flag_map.get(real)
+                placed.add(real)
+                out.append(info(req, real, flags=flags or None, x=x, y=y, hz=hz, a=a, b=b))
+                continue
             out.append(info(_DOOR_REQ.get(pair, ()), pair, x=x, y=y, hz=hz, a=a, b=b))
         doors.append(out)
     elsewhere = [(a, b, info(tuple(req), frozenset((a, b)), a=a, b=b)) for a, b, req, _one in DOORS

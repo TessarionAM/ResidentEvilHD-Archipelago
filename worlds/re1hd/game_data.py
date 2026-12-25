@@ -15,10 +15,15 @@ DELIVERY_QUANTITY: game item id -> quantity written into the item box.
   Values seen in-game where known; everything else defaults to 1.
 """
 
+# 0.9.36: "Outside Balcony - Collar (Cerberus)" (+0x2F6.7, item 24) left this list - the client
+# turns that flag on itself as the Crimson Head trigger (see data.RETIRED_CHECKS).
+CRIMSON_TRIGGER = (0x2F6, 7)
 DETECTED_PICKUPS = {
     # --- Mansion (Evil Resource list). Bits from the full mapping run 2026-11-10 (and the
     #     first 11, confirmed one by one on 2026-11-09). ---
     "Main Hall - Lock Pick (Barry)": (0x2DC, 1, 43),
+    # flag (3, 12h), a Handgun that isn't in Jill's game: client/barry_shells.py puts the shells there
+    "Main Hall - Acid Shells (Barry)": (0x2DE, 2, 19),
     "Dining Room - Ink Ribbons": (0x2F2, 1, 68),
     "Dining Room - Wooden Emblem": (0x2EC, 4, 69),
     "Dining Room - Blue Gemstone": (0x2EC, 2, 73),
@@ -66,7 +71,6 @@ DETECTED_PICKUPS = {
     "Mirror Corridor - Green Herb": (0x2E6, 4, 34),
     "Mirror Corridor - Handgun Magazine": (0x2E8, 3, 17),
     "'Death' Passage - Armor Key": (0x306, 5, 46),
-    "Outside Balcony - Collar (Cerberus)": (0x2F6, 7, 24),
     "Outside Patio - Dagger": (0x305, 0, 112),
     "Outside Patio - Grenade Launcher": (0x305, 6, 7),
     "Outside Patio - Green Herb 1": (0x304, 6, 34),
@@ -79,6 +83,7 @@ DETECTED_PICKUPS = {
     "Pillar Room - Green Herb 1": (0x2F7, 1, 34),
     "Pillar Room - Green Herb 2": (0x2F7, 2, 34),
     "Attic - Mask without a nose": (0x2DE, 1, 127),
+    "Attic - Assault Shotgun": (0x2DE, 7, 13),    # 2026-12-21 10:48:59 log (item 13, +0x2de bit 7)
     "Small Dining Room - Handgun Magazine (Table)": (0x2E6, 5, 17),
     "Small Dining Room - Handgun Magazine (Cabinet)": (0x2E8, 2, 17),
     "Small Dining Room - Music, mid-pages": (0x2E4, 1, 129),
@@ -232,6 +237,13 @@ FILE_MARKER = 9001
 from .data import FILE_CHECKS as _FILE_CHECKS
 DETECTED_PICKUPS.update({name: (off, bit, FILE_MARKER) for _room, name, off, bit in _FILE_CHECKS})
 
+# Checks the game can mark with more than one flag (2026-12-18): the Researcher's Will in the Fish
+# Tank Room sets +0x319.2 when Barry hands it over in his scene (the 11-10 recording), but +0x318.2
+# when Jill takes it from the desk (TessarionAM's seed 2026-12-18: the Will in his Files, +0x319.2
+# off, +0x318.2 on - and +0x318.2 never once came on in the 11-10 recording, where he got it from
+# Barry). Either flag sends the check.
+ALT_FLAGS = {"Fish Tank Room - File": ((0x318, 2),)}
+
 DELIVERY_QUANTITY = {
     17: 15,     # Handgun Magazine: pickups gave 15 rounds (seen 2026-11-09)
     18: 6,      # Shotgun Shells: the Graveyard pickup gave 6 (seen 2026-11-10)
@@ -240,7 +252,9 @@ DELIVERY_QUANTITY = {
     # Seen in the full mapping run 2026-11-10 (quantity the pickup gave):
     6: 6, 7: 6, 11: 6, 15: 6,          # Shotgun / Grenade Launcher / Magnum / Barry's Magnum come loaded
     13: 10,                            # Assault Shotgun: "comes loaded with 10 shells" (Evil Resource)
-    10: 1,                             # Rocket Launcher: quantity to be checked in-game
+    10: 4,                             # Rocket Launcher: 4 rockets (TessarionAM, 2026-12-18: a player got only 1)
+    14: 4,                             # Bonus Rocket Launcher: 4 rockets (TessarionAM, 2026-12-24)
+    5: 30,                             # Samurai Edge: 30 rounds (TessarionAM, 2026-12-23; 15 before)
     16: 6, 19: 6, 20: 6, 25: 6,        # Grenade / Acid / Incendiary shells, Magnum Rounds
     68: 3,                             # Ink Ribbons
     46: 7, 48: 4, 54: 2, 55: 2,        # Armor / Helmet / Power / Master Key: number of doors they open
@@ -329,7 +343,7 @@ def ammo_key(seed: str, slot: int, finder: int, location: int, index: int) -> st
 # found by visiting with the room watcher.
 ROOM_NUMBERS = {
     "Main Hall": 0x106, "Dining Room": 0x105, "Tea Room": 0x103, "Bar": 0x10F,
-    "Art Room": 0x107, "'L' Corridor": 0x108, "Winding Corridor": 0x109, "Bathroom": 0x109,
+    "Art Room": 0x107, "Hidden Wardrobe": 0x11C, "'L' Corridor": 0x108, "Winding Corridor": 0x109, "Bathroom": 0x109,
     "Marble Room": 0x115, "Living Room": 0x116, "Outside Boiler": 0x114, "Dark Corridor": 0x10A,
     "Roofed Passage": 0x11A, "Large Gallery": 0x117, "Graveyard": 0x10B,
     "East Wing Stairway": 0x207, "East Wing Storeroom": 0x118, "West Wing Outer Stairway": 0x112,

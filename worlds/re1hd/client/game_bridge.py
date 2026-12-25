@@ -35,7 +35,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from .autoload import AutoLoader
-from .room_jump import JUMPED, RoomJumper
+from .room_jump import ARMED, JUMPED, RoomJumper
+from .lab_lift import FOUNTAIN, LAB_ENTRANCE, LIFT_SHUT, TALK_STATE, TOMB, TOMB_LIFT, LiftWatch
+from .heliport_lift import FUSE_IN, HELIPORT, HELIPORT_ELEVATOR, HeliportLiftWatch, at_bottom_lift
 from .autosave import SAVE_ROOMS, AutosaveError, Autosaver
 from .box_sort import sorted_box
 from .door_skip import DoorSkipError, set_door_skip
@@ -44,17 +46,18 @@ from .shortcuts import SHORTCUTS, Shortcut
 from .door_shuffle_client import DoorShuffler
 from .window_mode import Borderless, VK_CODES, key_held, game_has_focus
 from .gamepad import BUTTONS, COMBOS, button_down
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from . import hd_versions as hv
 from .hd_delivery import (EMPTY, SLOT, DeliveryError, InventoryFull, Journal, deliver_to_box,
                           deliver_to_inventory)
 from .hd_pickups import GUARDED_SLOTS, parse_slots, plan_removal, player_put_back
-from .pc_process import ProcessConnection, ProcessError
+from .pc_process import error_box_text, ProcessConnection, ProcessError
 from .pickup_mapper import LearnedFile, PickupMapper, virtual_slots
 from ..game_data import ammo_amount
+from ..game_data import ALT_FLAGS
 from ..game_data import (AMMO_IDS, DEFENCE_BUNDLE, DEFENCE_BUNDLE_CONTENTS, GUN_CAPACITY,
-                         INFINITE_AMMO_SECONDS, DETECTED_PICKUPS, DIRECT_INVENTORY_ITEMS, EQUIPPED_SLOT_OFFSET, HIDDEN_SLOT_ITEMS,
+                         INFINITE_AMMO_SECONDS, CRIMSON_TRIGGER, DETECTED_PICKUPS, DIRECT_INVENTORY_ITEMS, EQUIPPED_SLOT_OFFSET, HIDDEN_SLOT_ITEMS,
                          SAVE_MARKER_SLOT, SEED_TAG_SLOT, START_ROOM_NUMBER, STACK_LIMITS,
                          VANILLA_BOX_RIBBON, VANILLA_BOX_SPRAY, VANILLA_START, ROOM_NUMBERS, ROOM_VISITED_VERIFIED,
                          delivery_quantity, room_visited_flag)
@@ -91,6 +94,9 @@ EXCESS_WAIT = 1.0              # s an extra copy must be seen before it's taken 
 WAIT_FOR_VANILLA = 5.0         # seconds to wait for the vanilla item after its flag
 
 
+FOREIGN_SETTLE = 3.0      # seconds a save must keep looking like another seed's before the client says so
+
+
 @dataclass
 class Incoming:
     index: int                 # position in the server's received-items list
@@ -104,15 +110,22 @@ class Incoming:
 
 # Received "items" that are effects applied once (never re-applied after loading a save): the
 # traps, and Infinite Ammo (a timed effect). The Defence Bundle is a real delivery, not here.
-# Fun traps (2026-11-12): pranks done on the PC by the client (fun_effects.py / overlay.py).
+# Fun traps (2026-11-12): pranks done on the PC by the client (fun_effects.py, overlay.py, screen_warp.py).
 FUN_TRAPS = frozenset({"Fake Crash Trap", "To Be Continued Trap", "Fake Item Trap",
-                       "Fake Death Link Trap", "Window Shake Trap", "Self-Destruct Trap",
-                       "Black and White Trap", "Upside Down Trap", "1996 Trap",
-                       "Mirror Trap"})
+                       "Fake Death Link Trap",
+                       "Upside Down Trap", "1996 Trap", "Mirror Trap"})
+# Scrapped (TessarionAM): Black and White, Fish Eye (2026-12-20), Motion Blur (2026-12-25). Nothing places them any more;
+# one sent by an older seed is taken as received and does nothing.
+from ..items import RETIRED_ITEMS, is_document, no_inventory_item
+CRIMSON_TRAP = "Crimson Head Trap"             # 2026-12-20: one Crimson Head at every door (crimson_trap.py)
 SWORD_KEY_ID = 45                              # the Sword Key (inside the Book of Curses)
 TYRANT_KILL = (0x2AE, 1)                       # kill bit: +0x2AE bit 1 (data.BOSSES "Tyrant Defeated")
 BOSS_RED = "#ff4a4a"                           # Boss Rush message: the boss's name
 CRITICAL_FLASH = "Critical Damage Flash"       # client-side effect of the Critical Damage Trap (not an item)
+from ..data import FILE_CHECKS as _FILE_CHECKS
+
+FILE_BITS = 0x318                               # flags + this: 4 bytes, one bit per file taken (data.FILE_CHECKS)
+FILE_BY_BIT = {1 << ((off - FILE_BITS) * 8 + bit): name for _room, name, off, bit in _FILE_CHECKS}
 WRONG_DOOR = "Wrong Door Trap"                 # fun trap handled here (wrong_door.py), not by FUN_TRAPS
 # Key items a Fake Item Trap may pretend to send (never one Jill already received).
 FAKE_ITEM_CHOICES = ("Master Key", "Helmet Key", "Armor Key", "Shield Key", "Book of Curses",
@@ -125,15 +138,16 @@ FAKE_ITEM_CHOICES = ("Master Key", "Helmet Key", "Armor Key", "Shield Key", "Boo
 SCENE_PENDING = {"Garbage Compactor Room": ((0x249, 3), "Not yet: Barry's scene in the Garbage Compactor "
                                             "Room hasn't played. Walk back in through the Winding Underground "
                                             "Passage door once to see it.")}
+from ..data import ABILITY_FREE_ROOMS, ABILITY_LOCK_FLAG, ABILITY_LOCKS, CLIMB, FIRST_AID, GUN_LICENSE, SECOND_STRENGTH, STRENGTH
 STARS_EMBLEM = "Stars Emblem"                  # counted by the client, no game item (2026-12-16)
 # Trap pacing (TessarionAM, 2026-12-16): traps wait in BridgeState.trap_queue. A room trap plays only
 # when Jill has walked into a new room since the last one (they end when she leaves a room) and that
 # room has settled; every trap is at least TRAP_GAP seconds after the one before.
-ROOM_TRAPS = frozenset({"Black and White Trap", "Upside Down Trap", "1996 Trap", "Mirror Trap"})
+ROOM_TRAPS = frozenset({"Upside Down Trap", "1996 Trap", "Mirror Trap"})
 TRAP_GAP = 10.0
 ROOM_SETTLE = 1.5
 EFFECT_ITEMS = frozenset({"Damage Trap", "Poison Trap", "Critical Damage Trap", "Ammo Leak Trap",
-                          "Infinite Ammo (60s)", WRONG_DOOR, STARS_EMBLEM} | FUN_TRAPS)
+                          "Infinite Ammo (60s)", WRONG_DOOR, STARS_EMBLEM, CRIMSON_TRAP} | FUN_TRAPS)
 
 
 @dataclass
@@ -153,6 +167,24 @@ class BridgeState:
     start_room_done: bool = False      # random_start_room: Jill has been moved to the start room
     trap_queue: List[dict] = field(default_factory=list)     # received traps waiting their turn (pacing)
     rooms_seen: List[int] = field(default_factory=list)      # shortcut rooms Jill has been seen in
+    sm_gate_hold: bool = False         # the Stone & Metal Object was taken back off the gate: keep it filled
+    horde: Optional[dict] = None       # Main Hall defence running: Jill's inventory + box as they were
+    put_back: List[str] = field(default_factory=list)        # spots the player put their own item back on
+    restored: List[str] = field(default_factory=list)        # wrong take-backs given back (journal keys)
+    restore_topped: bool = False       # the first restore's 1-round guns filled up (once)
+    horde_backups: List[dict] = field(default_factory=list)  # last Main Hall defence copies, never dropped
+    recovered: List[str] = field(default_factory=list)       # one-time box recoveries already done
+    map_seen: List[int] = field(default_factory=list)        # every room Jill has been in (any save)
+    crimson_rooms: dict = field(default_factory=dict)        # room -> Crimson Heads still there [[x,y,z,yaw]]
+    deaths: int = 0                    # how often Jill died in this seed (the tracker shows it)
+
+
+PUT_BACK_WINDOW = 10.0       # seconds: a spot's flag and the inventory may change a few reads apart
+
+
+def _count(slots, item_id: int) -> int:
+    """How many inventory slots hold item_id (key items are one per slot)."""
+    return sum(1 for iid, _q in slots if iid == item_id)
 
 
 class StateFile:
@@ -169,7 +201,11 @@ class StateFile:
                            data.get("sword_uses_set", False), data.get("shortcut", {}),
                            data.get("door_shuffle", {}), data.get("autosave_made", False),
                            data.get("autoload_choice"), data.get("start_room_done", False),
-                           data.get("trap_queue", []), data.get("rooms_seen", []))
+                           data.get("trap_queue", []), data.get("rooms_seen", []),
+                           data.get("sm_gate_hold", False), data.get("horde"), data.get("put_back", []),
+                           data.get("restored", []), data.get("restore_topped", False),
+                           data.get("horde_backups", []), data.get("recovered", []),
+                           data.get("map_seen", []), data.get("crimson_rooms", {}), int(data.get("deaths", 0)))
 
     def save(self, st: BridgeState):
         tmp = self.path.with_suffix(".tmp")
@@ -180,7 +216,12 @@ class StateFile:
                                    "shortcut": st.shortcut, "door_shuffle": st.door_shuffle,
                                    "autosave_made": st.autosave_made, "autoload_choice": st.autoload_choice,
                                    "start_room_done": st.start_room_done, "trap_queue": st.trap_queue,
-                                   "rooms_seen": st.rooms_seen},
+                                   "rooms_seen": st.rooms_seen, "sm_gate_hold": st.sm_gate_hold,
+                                   "horde": st.horde, "put_back": st.put_back,
+                                   "restored": st.restored, "restore_topped": st.restore_topped,
+                                   "horde_backups": st.horde_backups, "recovered": st.recovered,
+                                   "map_seen": st.map_seen, "crimson_rooms": st.crimson_rooms,
+                                   "deaths": st.deaths},
                               indent=1), encoding="utf-8")
         tmp.replace(self.path)          # atomic: never a half-written state file
 
@@ -195,7 +236,6 @@ def sha256_of(path: str) -> str:
 
 from ..data import BOX_ROOMS as _BOX_ROOMS
 INSECTICIDE_ID, FLAMETHROWER_ID = 100, 107        # game item ids (items.py)
-SPRAY_CHECK = "Gallery - Insecticide Spray"
 GARBAGE_COMPACTOR_ROOM = 0x316
 BOX_ROOM_NUMBERS = {ROOM_NUMBERS[r] for r in _BOX_ROOMS if ROOM_NUMBERS.get(r)}
 JILL_HELD_WEAPON = 0x15D0     # Jill's held weapon type (item id - 1), 0 = nothing (equip watch)
@@ -239,25 +279,73 @@ SM_GATE_BYTE, SM_GATE_BIT = 0x22D, 1 << 3
 # flag 44) normally opens only when Jill leaves through Aqua Ring Storage. Draining the water sinks
 # the boxes, so a Key Map shortcut out before that left the Walkway side cut off for good. The client
 # sets the flag as soon as Jill is in the Control Room or Storage (the drain is in the Control Room).
+# Ceiling trap (TessarionAM 2026-12-17 17:46: "we should turn the flag off when taking the shotgun").
+# Taking the Living Room's Shotgun pickup (+0x2F5.7) arms the Marble Room's ceiling trap: walking in
+# then starts the scene (+0x208.1 on), the exit is locked (+0x326.3 off), and when Barry's rescue is
+# over +0x208.0 and +0x23A.6 come on. Seen the same way twice in the 11-10 recordings (17:52:43-48 and
+# 20:00:34-39). If Jill leaves before the scene ends (17:21:43 -> 17:21:46 today) Barry never comes and
+# she's locked in. So once the Shotgun spot is taken, the client marks the trap as already over (the
+# three bits the game itself sets) - before Jill walks into the Marble Room.
+# 2026-12-18 11:19 (TessarionAM: the scene still played at 11:18:13, after those bits were set at
+# 11:18:10): those bits don't stop it. What does (11-10 recording, the 14:20 run with no scene): the
+# Broken Shotgun put on the rack, +0x229.6 (14:20:31; taking the Shotgun clears +0x229.5 "Shotgun on
+# the rack" every time). In the two runs where the scene played, +0x229.6 was never set. So the
+# client also sets +0x229.6 (the vanilla way out of the trap), and keeps the Marble Room's exit
+# unlock flag (+0x326.3, which the scene turns off) on while Jill is outside the Marble Room, so a
+# save where the trap already ran can't stay locked in.
+# Tyrant Stalker: guns whose loaded rounds (equipped slot +0x84) go down when Jill fires
+# (GUN_CAPACITY's guns + the Rocket Launcher 10 and Assault Shotgun 13; knives have no rounds)
+SHOT_GUNS = frozenset(GUN_CAPACITY) | {10, 13, 5, 14}       # 5 = Samurai Edge (2026-12-21), 14 = Bonus Rocket Launcher
+# item id -> the weapon kind Jill holds (the game's own table, 0xC30520)
+WEAPON_KIND = (0, 1, 1, 2, 12, 13, 4, 9, 11, 10, 6, 3, 5, 8, 7, 14)
+BONUS_LAUNCHER, THROWN_AFTER = 14, 1.5
+CEILING_SHOTGUN = (0x2F5, 7)
+CEILING_DONE = ((0x229, 6), (0x208, 1), (0x208, 0), (0x23A, 6), (0x326, 3))
+MARBLE_ROOM = 0x115
+PLAY_TIME = 0xE474C          # game state ([0xCF2F28]) "mPlayTime" (property table 0x4ED3AA), 2026-12-17
 AQUA_EXIT_FLAG = 44
 AQUA_EXIT_ROOMS = frozenset({0x410, 0x411})       # Aqua Ring Storage, Control Room
+# Lab Entrance -> Passage to Heliport (TessarionAM, 2026-12-18 17:42: Master Key held, door won't open).
+# Its records are type 10 (Master Key, item 55) AND type 19, which 0x4ECE20 only passes once event
+# 0xDA (flags +0x237 bit 2) is on - the self-destruct. In vanilla the Master Key is the manual way
+# through (Evil Resource), and the logic gives it that job, so with the key on her the client turns on
+# the door's unlock flag 45 - the same "open" state the game writes once the door has been used.
+HELI_DOOR_ROOM = 0x500
+HELI_DOOR_FLAG = 45
+MASTER_KEY_ID = 55
 SM_PLACED_BYTE, SM_PLACED_BIT = 0x326, 1 << 1
 SM_TAKEN_BYTE, SM_TAKEN_BIT = 0x304, 1 << 0
 SM_OBJECT_ID = 53
 ROOFED_PASSAGE = 0x11A
 SM_COPY_WAIT = 4.0                               # seconds to see the copy arrive in the inventory
+# 2026-12-18 (a player's report, replicated by TessarionAM 12:14-12:15): after taking their own object
+# back off the gate, the client drew a second one in it (+0x304.0 "taken back" -> kept open), and
+# the copy taken from it stayed when anything else in the inventory moved at the same time ("the
+# inventory changed unexpectedly - left it alone", 12:15:18). Each trip made another object. Now:
+#  * a copy taken from a client-filled gate is always taken away: one Stone & Metal Object more
+#    than before is removed, whatever else moved.
+#  The gate is still filled again after the player takes their own object back: once +0x304.0
+#  ("taken back") is on, the game never accepts the object in the slot again (TessarionAM 12:26,
+#  replicating the player's "used it on the slot and the door never opened") - a 12:20 build that
+#  skipped the refill while Jill held the object locked the Garden Shed.
 
-# Boss Rush: Lab Tyrant room (after it the Laboratory self-destructs - warn if a boss is left)
-MAIN_LAB_ROOM = 0x513
 # Second arrival spots seen in play for a door pair our door data has one spot for (the position
 # check logged them): (from room, x, y, z). 0x20A from 0x208: 222 units off our spot three times
 # (same distance each time; the coordinates were logged on 2026-11-15) - most likely the Fish Tank
 # Room's other door from the same corridor.
-SEEN_ARRIVALS = {0x20A: [(0x208, 265.4, 0.0, -143.5)]}
+SEEN_ARRIVALS = {0x20A: [(0x208, 265.4, 0.0, -143.5)],
+                 # where the opening scenes put her (the same in 15 / 13 logs, 2026-12-22)
+                 0x105: [(0x106, 693.8, 0.0, 17.3)], 0x106: [(0x105, -256.9, 200.0, 393.0)]}
 SIGNAL_ROCKETS_ID = 106
 PASSAGE_TO_HELIPORT = 0x501
 BLUE_HERB_ID = 36
-SHORTCUT_ROOMS = frozenset(room for room, _from in SHORTCUTS.values())                    # the Heliport lift's room (lift warning)
+SHORTCUT_ROOMS = frozenset(room for room, _from in SHORTCUTS.values())
+from ..data import EXTRA_CHECKS
+MAP_ROOMS = {name: ROOM_NUMBERS.get(room) for category, room, name, _q in EXTRA_CHECKS if category == "map"}
+# Shortcuts the game's "visited" flag can't unlock (TessarionAM, 2026-12-17: meeting Richard marks the
+# Drug Room visited - it shows on the map - so its shortcut opened before Jill had been inside).
+# These need Jill seen in the room by the client.
+SEEN_ONLY_SHORTCUTS = frozenset({0x100})                    # the Heliport lift's room (lift warning)
 LIFT_FLAGS_BYTE = 0x249
 POOL_LIFT_DOWN, BATTERY_LIFT_UP = 1 << 1, 1 << 2
 LIFT_UPPER_ROOMS = {0x11B, 0x300, 0x301}        # Garden Shed, Main Garden, Water Pool
@@ -268,6 +356,10 @@ LIFT_LOWER_ROOMS = {0x302, 0x304, 0x307}        # Falls Area, Zigzag Path, Minin
 # which the logic doesn't allow (Water Pool <-> Falls Area needs the pool drained).
 POOL_DRAINED_BYTE, POOL_DRAINED_BIT = 0x221, 1 << 4
 BATTERY_IN_BYTE, BATTERY_IN_BIT = 0x22A, 1 << 6
+# [[0xCF30D8]+0x40]+0x60A0: the status screen's mode (0x544DA0), 0 = closed. With the item pictures: 1, 2
+# (picking something up), 4, 5 (item box). The rest: 7 reads a file, 9 looks at a map, 3 / 6 / 8 scripted.
+# +0x60A4: its step (0x548DF0): 0-2 loading, 3 and 4 fading in, 6 open, from 7 on fading out and tidying up.
+STATUS_SCREENS, STATUS_INVENTORY, STATUS_STEPS = 0x00CF30D8, (1, 2, 4, 5), range(3, 7)
 MENU_FLAGS, MENU_SCREEN = 0x2C, 0x34   # inventory struct: bit 0x1000 / value 3 while the menu is open
 
 # Jill's health states, from the game's own status code (0x0054E170, 2026-11-11): health below
@@ -339,6 +431,50 @@ def pickup_catalogue() -> dict:
     return cat
 
 
+def _pickup_room_of() -> Dict[str, int]:
+    """location name -> game room number, for every detected pickup (cached)."""
+    global _PICKUP_ROOM_CACHE
+    if _PICKUP_ROOM_CACHE is None:
+        _PICKUP_ROOM_CACHE = {name: number for number, lst in pickups_by_room().items() for name, _o, _b in lst}
+    return _PICKUP_ROOM_CACHE
+
+
+_PICKUP_ROOM_CACHE = None
+
+# Rooms with a story scene around their pickups: already-collected items there are left as they are
+# after loading a save (TessarionAM 2026-12-18 13:42: marking the Hexagonal Crank taken froze the
+# game in the Enrico Room - its scene ends with Jill getting the crank). Enrico Room, Outside
+# Balcony (Forest), Outside Patio, Attic and Library (Yawn / Richard), Spider Room, Cabin, Jessica's
+# Tomb, Heliport, Plant 42 Room, Aqua Ring Water Tank, Main Laboratory (Tyrant).
+SCENE_ROOMS = frozenset({0x30A, 0x203, 0x212, 0x210, 0x216, 0x30C, 0x314, 0x315, 0x303, 0x40C, 0x412,
+                         0x513})
+# Pickups in a scene room that are safe to mark as taken all the same (TessarionAM, 2026-12-21: "I
+# know a cutscene plays in this room but these items are safe"): the Cabin's (Lisa's scene).
+SCENE_SAFE_PICKUPS = frozenset({"Cabin - Map of the Courtyard", "Cabin - File", "Cabin - Square Crank"})
+
+
+def _hide_skip() -> frozenset:
+    from ..data import EVENT_SPOT_CHECK, STORY_PICKUPS
+    return frozenset(SCENE_HANDOVERS) | frozenset(EVENT_SPOT_CHECK.values()) | STORY_PICKUPS
+
+
+HIDE_SKIP = _hide_skip()
+
+
+def sm_copy_removal(before, after):
+    """Slot writes that take away ONE Stone & Metal Object more than `before` had, whatever else
+    moved. [] = no extra one (yet); never None."""
+    had = sum(q or 1 for i, q in before[:8] if i == SM_OBJECT_ID)
+    has = sum(q or 1 for i, q in after[:8] if i == SM_OBJECT_ID)
+    if has <= had:
+        return []
+    slots = [k for k, (i, _q) in enumerate(after[:8]) if i == SM_OBJECT_ID]
+    new = [k for k in slots if tuple(before[k]) != tuple(after[k])] or slots
+    k = new[0]
+    qty = after[k][1]
+    return [(k, (SM_OBJECT_ID, qty - 1) if qty > 1 else (0, 0))]
+
+
 class GameBridge:
     def __init__(self, state_file: StateFile, journal: Journal,
                  connect: Optional[Callable[[], Tuple[object, int, int]]] = None,
@@ -353,11 +489,24 @@ class GameBridge:
         self._connect = connect or connect_to_game
         self.conn = None
         self.inv_ptr = self.flags_ptr = 0
+        self.file_holds: dict = {}               # file check -> (what it holds, is it ours) (quick_note)
+        self._notes_said: set = set()
+        self._note_ready, self._file_bits = 0.0, None
+        self._note_ctl = None                    # client/note_box.py
         self.last_bits: Optional[Dict[str, bool]] = None
         self.last_inv = None
+        self.last_start = None                   # (items delivered, inventory, counts) when the last tick's flags were read
         self.last_def: Optional[Dict[int, int]] = None
         self.pending_removals: List[Tuple[str, list, dict, float]] = []
-        self.put_back = set()
+        self.put_back = set(self.state.put_back)
+        # (time, {item id: count in Jill's inventory}) for the last PUT_BACK_WINDOW seconds, and spots
+        # whose flag went off with no item seen leaving yet: TessarionAM 2026-12-20 - the Armor Key
+        # put on the 'Death' Passage spot (and a Bee Specimen put back in the Fish Tank Room) vanished
+        # when taken again, because the flag and the inventory change came in different reads.
+        self.inv_hist: List[Tuple[float, Dict[int, int]]] = []
+        self.maybe_put_back: Dict[str, Tuple[float, int]] = {}
+        self._restore_checked = False
+        self.server_checked: set = set()         # location names the server has as checked (client)
         self.next_delivery_try = 0.0
         self.current_room: Optional[int] = None       # game room number, e.g. 0x106 = Main Hall
         self.room_checks = room_entry_checks()
@@ -388,7 +537,6 @@ class GameBridge:
         self.random_start = False                # option random_starting_inventory
         self.boss_rush = False                   # option boss_rush (2026-11-14)
         self.bosses_dead: Dict[str, bool] = {}   # boss event name -> kill bit on (last read)
-        self.boss_warned_room = None             # Main Laboratory warning, once per entry
         self.trap_damage_percent = 25            # options damage_trap_amount / _can_kill
         self.trap_can_kill = False
         self.death_link_kill = False             # option death_link_effect (False = lose a state)
@@ -412,9 +560,44 @@ class GameBridge:
         self.jumper_factory = RoomJumper         # tests replace this
         self.jumper = None
         self.jumper_pid = None
+        self.lab_lift = LiftWatch()
+        self.lab_lift_jump = False
+        self.heli_lift = HeliportLiftWatch()
+        self.heli_up = HeliportLiftWatch(PASSAGE_TO_HELIPORT, at_bottom_lift)
+        self.heli_lift_jump = False
         self.start_jump_armed_at: Optional[float] = None
         self.shortcut_jump: Optional[tuple] = None   # (name, room, armed at): an instant shortcut
         self.gate_open = False                   # random start beyond the S&M gate (slot data gate_open)
+        self.gun_license = False                   # slot data (options of 2026-12-22)
+        self.souls: tuple = ()                      # slot data: the bosses that need their soul
+        self.missing_souls: frozenset = frozenset()         # of those, not received yet
+        self.abilities: tuple = ()                  # slot data: the abilities this seed uses
+        self.manual_reload = False                  # slot data: guns aren't loaded in the inventory
+        self.extras: tuple = ()                     # slot data: data.EXTRAS this seed uses (nothing needs them)
+        self.missing_abilities: frozenset = frozenset()     # of those, not received yet
+        self._ability_told: set = set()
+        self.lab_codes: dict = {}
+        self.hints: dict = {}                    # hint_files (slot data): {"files": {file: hint}, "enrico": hint, ...}
+        self._hints_told: Set[tuple] = set()
+        self._hint_open: tuple = ("", [])        # what is being read, and its hints the server doesn't know yet
+        self.hints_read: List[tuple] = []        # (player, location id) read just now, for the server's hint list
+        self.guns: dict = {}                     # random_gun_stats: {item: {"damage": 130, "clip": 11, ..., "bonus": name}}
+        self.clock_picture: tuple = ()           # the same: the Researcher's Will, for the picture by the clock
+        self.dog_sign: tuple = ()                # (whose game, where): the Keeper's Diary, for the signpost
+        self.puzzles: dict = {}                  # {"knights": [order], "clock": [long, short], "gallery": .., "books": ..}; {} = the game's own
+        self.dog_statues: dict = {}              # {"blue": "South", "red": "East"}; {} = the game's own
+        self.documents: set = set()              # slot data documents: this seed's map / file items
+        self.crimson_trigger = False             # slot data crimson_trigger (0.9.36): see _crimson_tick
+        self.tyrant_stalker = False              # slot data tyrant_stalker (0.9.36): see _stalker_auto_tick
+        self.stalker_off_by_hand = False         # /stalker off: don't switch it back on by itself
+        self.enemy_seed = ""                     # slot data enemy_seed (0.9.36): see _enemy_rando_tick
+        self._sm_expected = None                 # Stone & Metal Objects Jill brought into the Roofed Passage
+        self.horde_enabled = False               # slot data main_hall_defence / /horde on (client/horde.py)
+        self.horde = None
+        self.horde_locks: Dict[str, tuple] = {}  # Main Hall defence: door sides it locks
+        self.enemy_rando = None
+        self._enemy_rando_failed = None
+        self._last_shot_slot = None              # (equipped id, loaded rounds) for gunshot detection
         self.autoloader: Optional[AutoLoader] = None
         self.autoloader_pid = None
         self.as_room: Optional[int] = None       # room Jill is in, for "just walked into a save room"
@@ -427,9 +610,8 @@ class GameBridge:
         self._in_tick, self._jill_cache = False, None   # Jill's object: looked up once per tick
         self.visited_block: Optional[bytes] = None       # the game's "room visited" flags, last tick
         self._room_flags, self._room_flags_for = [], None
-        self.last_spray: Optional[int] = None    # Insecticide Sprays in the inventory + box last tick
-        self.last_inv_spray: Optional[int] = None
-        self.extra_checked: set = set()          # checks the client sends itself (a spray used)
+        self.seed_checks: frozenset = frozenset()   # the names of this seed's checks (client)
+        self.extra_checked: set = set()          # checks the client sends itself (data.LOST_CHECKS)
         self.unarm: Optional[dict] = None        # the menu's unequip in progress (_unarm_step)
         self.room_since = 0.0
         self.fresh_handled = False               # this new game has already been reset
@@ -442,6 +624,7 @@ class GameBridge:
         self.as_deadline: Optional[float] = None # a save is running until this time
         self.door_skip = False                   # option door_skip / command /doorskip
         self.borderless = False                  # option borderless_fullscreen / command /borderless
+        self.alone = False                       # the only player of this multiworld
         self.box_anywhere = 0                    # option item_box_anywhere: 0 off, 1 save rooms, 2 anywhere
         self.box_hotkey = "F7"                   # key that opens the item box anywhere (/itembox key)
         self.box_button: Optional[str] = None    # option item_box_button (controller)
@@ -454,10 +637,13 @@ class GameBridge:
         self.box_room_seen: Optional[int] = None
         self.box_sort_due: Optional[float] = None   # when to (re)try the automatic sort
         self.box_open_deadline: Optional[float] = None   # item box anywhere request in flight
+        self.box_opened = False                          # ... and the game took it
+        self.box_sound_until: Optional[float] = None     # when the room gets its own sounds back
         self.seed_tag = 0                        # this seed's tag (client sets it); 0 = don't check
         self.adopt_save = False                  # /adopt: tag the loaded save as this seed's
         self.foreign_save = False
         self.foreign_notice_at = 0.0
+        self.foreign_since = 0.0                 # when the loaded save first looked like another seed's
         self.save_known_ours = False             # the loaded save passed the seed check
         self.box_ui_was_open = False
         self.box_debug = False                   # research log (see _box_debug); /boxdebug on
@@ -497,11 +683,28 @@ class GameBridge:
             if ds.s.get("session") != self.session_token:
                 ds.cleanup_after_restart(self.conn, flags, pid, number)
                 ds.s["session"] = self.session_token
+        self._tomb_lift(ds, flags, pid)
         if not ds.on:
             return
         self.wrong_door.warm_up(self.conn, pid)
         busy = self.wrong_door.active or bool(self.shortcut.s) or self.shortcut_jump is not None
         ds.update(self.conn, flags, number, pid, busy=busy)
+
+    def _tomb_lift(self, ds, flags: int, pid):
+        """Jessica's Tomb's lift: to the Lab Entrance while the game keeps the way up from there shut (lab_lift.py)."""
+        shut = bool(self.conn.read_bytes(flags + LIFT_SHUT[0], 1)[0] >> LIFT_SHUT[1] & 1)
+        has = all(ds.targets.get(k) == v for k, v in TOMB_LIFT.items())
+        if shut == has:
+            return
+        if shut:
+            ds.targets.update(TOMB_LIFT)
+        else:                                               # an earlier save
+            for k in TOMB_LIFT:
+                ds.targets.pop(k, None)
+            if ds.recs:
+                ds.release(self.conn, pid)
+        ds.__dict__.pop("_from", None)
+        log.info("Jessica's Tomb: the lift leads to the %s.", "Lab Entrance" if shut else "Fountain")
 
     def _door_list_check(self, number: Optional[int]):
         """Door randomiser / Wrong Door Trap / shortcut: make sure the door data the client found is
@@ -611,6 +814,206 @@ class GameBridge:
             log.info("Shortcut to the %s: Jill wasn't free to move for 30 s - cancelled.", name)
             self.notices.append(f"Shortcut to the {name} cancelled: Jill wasn't free to move.")
 
+    def _shortcut_seen(self, number: Optional[int]):
+        """A save room Jill has really been in. Not at the title screen or in another game's save: on
+        2026-12-23 10:26:06 the Lab showed there before the seed's save was loaded, and its shortcut opened."""
+        if (number in SHORTCUT_ROOMS and number not in self.state.rooms_seen and self.save_known_ours
+                and self._jill_present() and not self.wrong_door.active):
+            self.state.rooms_seen.append(number)
+            self.state_file.save(self.state)
+
+    ATTIC, STORY = 0x210, 0x1FC               # story flags (type 0): number n = bit n % 8 of flags + STORY + n // 8
+
+    def _attic_shotgun_tick(self, flags: int, number: Optional[int]):
+        """The Attic's Assault Shotgun is there whether Richard was saved or not (TessarionAM 2026-12-23).
+        The Attic places it when story flag 7 is on (0x4B4129); only the end of Richard's scene turns that on, and
+        nothing else asks for it but the map's "room cleared" colour (0x484A14). The game starts his scene there
+        when flag 99 is on and 1 is off (0x4B409F; it first turns on 6 itself, 0x621972), whatever else happened:
+        then the flag stays off and his own scene brings the gun. In every other case he isn't coming."""
+        if number is None or number == self.ATTIC or not self._jill_present():
+            return
+        block = self.conn.read_bytes(flags + self.STORY, 13)
+        coming = bool(block[12] >> 3 & 1) and not block[0] >> 1 & 1
+        there = bool(block[0] >> 7 & 1)
+        if there == coming:
+            self.conn.write_bytes(flags + self.STORY, bytes([block[0] & 0x7F | (0 if coming else 0x80)]))
+            log.info("Attic: the Assault Shotgun %s.", "comes with Richard" if coming else "is there")
+
+    def _always_there_tick(self):
+        from .always_there import AlwaysThere
+        self._hook("Always there", AlwaysThere, True)
+        from .altar_pickups import AltarPickups
+        self._hook("Altar pickups", AltarPickups, True)
+        from .fresh_spawn import FreshSpawn
+        self._hook("Enemies the client makes", FreshSpawn, True)
+        from .yawn_view import YawnView
+        self._hook("Yawn in other rooms", YawnView, True)
+        from .barry_shells import BarryShells
+        from .stalker import shared_lists
+        shells = self._hook("Barry's Acid Shells", BarryShells, self.BARRY in self.seed_checks)
+        if shells is not None:
+            try:
+                shells.set_on(self.BARRY in self.seed_checks and self.BARRY not in self.extra_checked, self.current_room,
+                              shared_lists(self.conn))
+            except Exception:
+                log.debug("Barry's Acid Shells failed", exc_info=True)
+
+    def turn_controls(self, mode: int):
+        """The directions go with the Mirror and Upside Down Traps' picture (client/turned_controls.py)."""
+        from .turned_controls import TurnedControls
+        if self.conn is None or not (mode or getattr(self, "_turned", 0)):
+            return
+        controls = self._hook("Turned controls", TurnedControls, True)
+        try:
+            if controls is not None:
+                controls.hold(mode)
+                self._turned = mode
+        except Exception:
+            log.debug("Turned controls failed", exc_info=True)
+
+    def file_titles(self) -> Dict[str, str]:
+        """The files that are hints in this seed -> what they are called."""
+        from ..data import hint_names
+        from ..hints import titles
+        return {**titles(self.hints.get("files") or {}), **hint_names(self.lab_codes, self.dog_statues, self.puzzles)}
+
+    def _hints_tick(self, inv: int, received: List[Incoming], room):
+        """hint_files: the texts, and a hint on the server for what Jill reads (client/file_hints.py)."""
+        from ..hints import TOGETHER
+        from .file_hints import ROOMS, FileHints
+        hook = self._hook("Hint files", FileHints, bool(self.hints))
+        if hook is None or not self.hints:
+            return
+        files, menu = self.hints.get("files") or {}, self._menu_open(inv)
+        try:
+            owned = self._names(received) & set(files)
+            if menu:
+                hook.write_files(files, owned)
+            elif self.hints.get(ROOMS.get(room)):
+                hook.write_person(ROOMS[room], self.hints[ROOMS[room]])
+            what = hook.reading(room, menu)
+            if what in ("sign", "picture") or what in ROOMS.values():
+                read = [self.hints.get(what)]
+            else:
+                read = [files[f] for f in owned if TOGETHER.get(f, f) == what]
+            # the server is told once the page is put away: a file opens on its title, the hint is on the next page
+            # (TessarionAM 2026-12-24 23:55: "Hints are auto showing in the client before I actually get the hint")
+            if what != self._hint_open[0]:
+                for hint in self._hint_open[1]:
+                    self._hints_told.add(tuple(hint[3:5]))
+                    self.hints_read.append(tuple(hint[3:5]))
+                    log.info("Hint read: %s (%s).", hint[0], self._hint_open[0])
+                self._hint_open = (what, [])
+            for hint in read:
+                if hint and tuple(hint[3:5]) not in self._hints_told and hint not in self._hint_open[1]:
+                    self._hint_open[1].append(hint)
+        except Exception:
+            log.debug("Hint files failed", exc_info=True)
+
+    def picture(self):
+        """The game's own picture, for the traps that turn it (client/game_picture.py). None: it can't be done here."""
+        from .game_picture import GamePicture
+        return None if self.conn is None else self._hook("Picture traps", GamePicture, True)
+
+    def _titles_tick(self, ours: bool = True):
+        """Files that are hints in this seed say so in the Files screen (client/hint_titles.py)."""
+        from .hint_titles import HintTitles
+        names = self.file_titles() if ours else {}
+        titles = self._hook("Hint titles", HintTitles, bool(names))
+        try:
+            if titles is not None:
+                titles.set_titles(names)
+        except Exception:
+            log.debug("Hint titles failed", exc_info=True)
+        from .file_names import FileNames
+        index = self._hook("File names", FileNames, bool(names))
+        try:
+            if index is not None:
+                index.set_names(names)
+        except Exception:
+            log.debug("File names failed", exc_info=True)
+
+    def _ammo_shown_tick(self):
+        """The Samurai Edge shows its rounds, not the endless sign (client/ammo_shown.py)."""
+        from .ammo_shown import AmmoShown
+        gun = self._hook("Samurai Edge ammo", AmmoShown, True)
+        if gun is None:
+            return
+        try:
+            gun.tick(self.game_units(), self.still_there)
+        except Exception:
+            log.debug("Samurai Edge rounds failed", exc_info=True)
+
+    def _guns_tick(self, ours: bool = True):
+        """random_gun_stats (client/gun_stats.py), after _ammo_shown_tick, which sets up the Samurai Edge."""
+        from .gun_stats import GunStats
+        hook = self._hook("Gun stats", GunStats, True)
+        if hook is None or getattr(self, "_guns_failed", None) is self.conn:
+            return
+        try:
+            hook.set_stats(self.guns if ours else {})
+            if hook.base:
+                hook.tick(self.game_units(), self.still_there)
+        except Exception as exc:
+            self._guns_failed = self.conn
+            log.log(logging.WARNING if self.guns else logging.DEBUG, "Gun stats couldn't be set: %s", exc)
+
+    def _empty_launcher_tick(self, inv: int):
+        """TessarionAM 2026-12-24 18:07: "If we can not find a fix we could have her "discard" the item." An empty Bonus
+        Rocket Launcher can't be loaded again, so it leaves the inventory; _unequip_missing then puts it out of her
+        hands. Not in a menu, and only after it has been empty for a moment (the last rocket is on its way)."""
+        slot = next((i for i, (sid, qty) in enumerate(self._slots(inv)[:8]) if sid == BONUS_LAUNCHER and qty <= 0), None)
+        if slot is None or not self._jill_present() or self._menu_open(inv):
+            self._empty_since = None
+            return
+        now = time.time()
+        if getattr(self, "_empty_since", None) is None:
+            self._empty_since = now
+        elif now - self._empty_since >= THROWN_AFTER:
+            self._empty_since = None
+            self.conn.write_bytes(inv + hv.INVENTORY_SLOTS_OFFSET + slot * SLOT.size, SLOT.pack(*EMPTY))
+            self.notices.append("The Bonus Rocket Launcher is empty. Jill throws it away.")
+            log.info("Bonus Rocket Launcher: empty, out of the inventory.")
+
+    FLYING = ("uEm01",)                       # the crow
+    OWN_HEIGHTS = {"uEm07": (0x505, 0x507, 0x50F, 0x510, 0x511), "uEm20": (0x21A, 0x30C, 0x404)}
+
+    def _on_the_floor_tick(self, rando):
+        """Large Gallery, 2026-12-23: two crows had become Crimson Heads, and they were up in the rafters. The room's
+        own code puts its six crows there after they are made. A Crimson Head lies still and never comes down. So
+        whatever can't fly and is far above the floor under its spot is set down as it is first seen. 2026-12-24:
+        also Chimeras and spiders outside the rooms where the game has them on the ceiling."""
+        room, now = self.current_room, time.time()
+        if room is None or now < getattr(self, "_floor_at", 0.0) or room == rando.held_room:
+            return
+        self._floor_at = now + 0.3
+        from .enemy_spots import SPOTS
+        spots = SPOTS.get(room, ())
+        if not spots or room not in rando._all_slots():
+            return
+        if getattr(self, "_floor_room", None) != (room, self.room_since):
+            self._floor_room, self._floor_done = (room, self.room_since), {}
+        try:
+            for _line, obj, name, state in self.game_units():
+                if (not name.startswith("uEm") or name in self.FLYING or room in self.OWN_HEIGHTS.get(name, ())
+                        or state in (3, 4)):
+                    continue
+                times, first = self._floor_done.get(obj, (0, now))
+                self._floor_done[obj] = (times, first)
+                if times >= 3 or now - first > 3.0:             # later it may be on a stairway of its own accord
+                    continue
+                x, y, z = struct.unpack("<3f", self.conn.read_bytes(obj + 0x40, 12))
+                floor = min(spots, key=lambda s: (s[0] - x) ** 2 + (s[1] - z) ** 2)[2]
+                if not 60 < y - floor < 2000 or not self.still_there(obj, name):
+                    continue
+                self._floor_done[obj] = (times + 1, first)
+                self.conn.write_bytes(obj + 0x44, struct.pack("<f", floor))
+                if name == "uEm07":                             # it keeps its floor and ceiling itself (enemy_fixes.py)
+                    self.conn.write_bytes(obj + 0x1798, struct.pack("<2f", floor, floor + 380.0))
+                log.info("Enemy randomiser: %s at %#x was %.0f above the floor of room %#x - set down.", name, obj, y - floor, room)
+        except Exception:
+            log.debug("Floor check failed", exc_info=True)
+
     def _shortcut_tick(self, flags: int, number: Optional[int]):
         self._shortcut_jump_tick(number)
         sc = self.shortcut
@@ -633,11 +1036,14 @@ class GameBridge:
     def set_door_locks(self, layout: dict, key_uses: dict):
         """Door lock randomiser: the seed's layout (door_locks.py) and key uses (item name -> n)."""
         from ..items import item_table
-        from ..door_locks import NEVER_LOCK
+        from ..door_locks import DOOR_TABLE, NEVER_LOCK
         # seeds made before NEVER_LOCK may still lock those doors: leave them as the game has them
         # (only ever opens a way, so the seed's logic still holds)
         self.lock_sides = {side: (int(v[0]), int(v[1])) for did, entry in (layout or {}).items()
                            if did not in NEVER_LOCK for side, v in entry["sides"].items()}
+        # ... and where the game has no lock at all, take the old one off the door Jill may be standing at
+        for did in NEVER_LOCK & set(layout or {}):
+            self.lock_sides.update({side: (0, 0) for side, v in DOOR_TABLE[did]["sides"].items() if v and set(v) == {(0, 0)}})
         self.key_qty, self.sword_uses = {}, None
         for name, n in (key_uses or {}).items():
             if name == "Book of Curses":
@@ -700,14 +1106,17 @@ class GameBridge:
         if number is None:
             return
         self._log_room_locks(number)
-        if not self.lock_sides:
+        from ..door_locks import ALWAYS_OPEN_SIDES
+        if not (self.lock_sides or self.horde_locks or self.abilities or self.souls or number == 0x21C):
             return
         wd = self.wrong_door
         pid = getattr(self.conn, "pid", None)
         game = wd._game(self.conn, pid)
         if game:
             for rec, dest in wd._live(self.conn, game):
-                want = self.lock_sides.get(f"{number:x}->{dest:x}")
+                side = f"{number:x}->{dest:x}"
+                want = (self.horde_locks.get(side) or self._ability_lock(side) or ALWAYS_OPEN_SIDES.get(side)
+                        or self.lock_sides.get(side))
                 if want is None:
                     continue
                 t, flag = want
@@ -771,6 +1180,78 @@ class GameBridge:
         except Exception as exc:
             log.debug("Doorknob check: %s", exc)
 
+    def _stalker_auto_tick(self, inv: int):
+        """Tyrant Stalker YAML option (TessarionAM, 2026-12-18): switch the stalker on once Jill is
+        in her game, and tell it when she fires a gun (her equipped gun's loaded rounds go down
+        with no menu open). The stalker switches itself off for good once the real Tyrant is dead."""
+        if not self.tyrant_stalker or self.stalker_off_by_hand:
+            return
+        ctl = self._stalker_ctl()
+        if ctl is None:
+            return
+        if not ctl.kind:
+            if ctl.retired and not ctl.tyrant_flag():
+                ctl.retired = False                 # a new game (or an earlier save): it may come back
+            if self.current_room is not None and not ctl.retired:
+                msg = ctl.start("tyrant")
+                if ctl.kind:
+                    log.info("Tyrant Stalker: %s", msg)
+            return
+        try:
+            eid, qty = SLOT.unpack(self.conn.read_bytes(inv + EQUIPPED_SLOT_OFFSET, SLOT.size))
+            menu = self._menu_open(inv)
+            # 2026-12-18 log review: in 50 minutes of play only one shot was seen through the
+            # equipped copy (+0x84) - the game seems to count down the inventory slot and copy it
+            # over later. Both are watched now; either going down 1-3 with no menu open is a shot.
+            held = sum(q for i, q in self._slots(inv)[:8] if i == eid) if eid in SHOT_GUNS else 0
+        except Exception:
+            return
+        last, self._last_shot_slot = self._last_shot_slot, (eid, qty, held)
+        if last is None or menu or eid not in SHOT_GUNS or last[0] != eid:
+            return
+        # 2026-12-20 13:14 (TessarionAM emptied a magazine; one shot seen): fired quickly, more than
+        # 3 rounds go between two reads - any drop of the same gun with no menu open is shooting
+        how = ("equipped" if qty < last[1] else
+               "inventory" if len(last) > 2 and held < last[2] else None)
+        if how:
+            log.debug("Gunshot seen (%s copy).", how)
+            ctl.heard_shot()
+
+    def _crimson_tick(self, flags: int):
+        """0.9.36 (TessarionAM, 2026-12-18: "turn on the crimson head trigger" at game start).
+        The trigger is the balcony Collar pickup flag (game_data.CRIMSON_TRIGGER, research
+        v0.9.35-crimson-head-trigger-research). Seeds from 0.9.36 have no Cerberus check, so the
+        flag is free to use; the dog never brings a Collar (the Collar is a pool item)."""
+        if not self.crimson_trigger:
+            return
+        try:
+            off, bit = CRIMSON_TRIGGER
+            byte = self.conn.read_bytes(flags + off, 1)[0]
+            if not byte >> bit & 1:
+                self.conn.write_bytes(flags + off, bytes([byte | 1 << bit]))
+                log.info("Crimson Head trigger switched on (+%#x.%d).", off, bit)
+        except Exception:
+            log.debug("Crimson Head trigger flag not reachable yet.", exc_info=True)
+
+    def _ceiling_trap_tick(self, flags: int, number: Optional[int]):
+        """See CEILING_SHOTGUN. Not while Jill is in the Marble Room (a scene may be running)."""
+        if number == MARBLE_ROOM:
+            return
+        try:
+            off, bit = CEILING_SHOTGUN
+            if not self.conn.read_bytes(flags + off, 1)[0] >> bit & 1:
+                return
+            changed = []
+            for off, bit in CEILING_DONE:
+                byte = self.conn.read_bytes(flags + off, 1)[0]
+                if not byte >> bit & 1:
+                    self.conn.write_bytes(flags + off, bytes([byte | 1 << bit]))
+                    changed.append(f"+{off:#x}.{bit}")
+            if changed:
+                log.info("Ceiling trap switched off (the Shotgun spot is taken): %s.", ", ".join(changed))
+        except Exception:
+            log.debug("Ceiling trap flags not reachable yet.", exc_info=True)
+
     def _aqua_exit_tick(self, flags: int, number: Optional[int]):
         """See AQUA_EXIT_FLAG. Only reachable rooms are opened up: getting to the Control Room or
         Storage already needed the way in, and the game keeps that way unlocked."""
@@ -786,43 +1267,425 @@ class GameBridge:
         except Exception:
             log.debug("Aqua Ring Exit flag not reachable yet.", exc_info=True)
 
+    def _heliport_door_tick(self, flags: int, inv: int, number: Optional[int]):
+        """See HELI_DOOR_FLAG. Only in the Lab Entrance, only with the Master Key in the inventory."""
+        if number != HELI_DOOR_ROOM:
+            return
+        try:
+            addr = flags + UNLOCK_FLAGS + HELI_DOOR_FLAG // 8
+            bit = 1 << (HELI_DOOR_FLAG % 8)
+            byte = self.conn.read_bytes(addr, 1)[0]
+            if byte & bit or not any(i == MASTER_KEY_ID for i, _q in self._slots(inv)):
+                return
+            self.conn.write_bytes(addr, bytes([byte | bit]))
+            log.info("Passage to Heliport door unlocked with the Master Key (flag %d).", HELI_DOOR_FLAG)
+        except Exception:
+            log.debug("Passage to Heliport flag not reachable yet.", exc_info=True)
+
+    def _horde(self):
+        if self.horde is None:
+            from .horde import HordeMode
+            self.horde = HordeMode(self)
+        return self.horde
+
+    def _error_box_tick(self):
+        """Log what the game says when it stops with its own error box (2026-12-22): it then exits
+        without any Windows crash record, so this is the only place the reason is written down."""
+        now = time.time()
+        if now - getattr(self, "_error_box_at", 0.0) < 1.0:
+            return
+        self._error_box_at = now
+        try:
+            text = error_box_text(getattr(self.conn, "pid", None))
+        except Exception:
+            return
+        if text and text != getattr(self, "_error_box_seen", None):
+            log.warning("The game stopped with its own error: %s (last room %s)", text,
+                        f"{self.current_room:#x}" if self.current_room is not None else "?")
+        self._error_box_seen = text
+
+    def game_units(self) -> list:
+        """The game's live objects (line, address, class, state), read at most twice a second and shared by
+        everything that looks at them (limited ammo, added bosses, the results screen). [] if unreadable."""
+        now = time.time()
+        conn, at, units = getattr(self, "_units_seen", (None, 0.0, []))
+        if conn is not self.conn or now - at >= 0.45:
+            from .filters import live_units
+            try:
+                units = live_units(self.conn) if self.conn else []
+            except Exception:
+                units = []
+            self._units_seen = (self.conn, now, units)
+        return units
+
+    def still_there(self, obj: int, name: str) -> bool:
+        """Ask right before writing into an enemy. The shared list is up to half a second old: once Jill has left
+        the room the game uses that memory for something else (crash 2026-12-23 10:27:29, West Wing Outer Stairway:
+        a spider's push size was written over an address, and the game jumped to 0). So: Jill free (never in a
+        door), and the object still in the game's own list, read now."""
+        try:
+            if self.conn is None or self._jill_busy():
+                return False
+            from .filters import live_units
+            return any(o == obj and n == name and state not in (3, 4) for _l, o, n, state in live_units(self.conn))
+        except Exception:
+            return False
+
+    def result_screen_now(self) -> Optional[bool]:
+        """Is the game's results screen (uBhdGUI_Result) up? None if the game's objects can't be read.
+        Only looked for once Jill has been at the Heliport (the ending is there), until she is seen
+        in another room - after the ending the game drops back to the Main Hall's number."""
+        room = self.current_room
+        if room == RocketGoalWatcher.HELIPORT:
+            self._ending_watch = True
+        elif room is not None and room != START_ROOM_NUMBER:
+            self._ending_watch = False
+        if not getattr(self, "_ending_watch", False):
+            return None
+        units = self.game_units()
+        if not units:
+            return None
+        up = any(name == "uBhdGUI_Result" and state not in (3, 4) for _l, _u, name, state in units)
+        if up and not getattr(self, "_result_logged", False):
+            self._result_logged = True
+            log.info("Results screen (uBhdGUI_Result) is up (room %s).",
+                     f"{room:#x}" if room is not None else "?")
+        return up
+
+    def filters(self):
+        """The game's own screen filters (client/filters.py)."""
+        if getattr(self, "_filters", None) is None:
+            from .filters import Filters, UnitWatch
+            self._filters = Filters(self)
+            self.unit_watch = UnitWatch(self._filters)
+            from .filters import GameProbe
+            self.game_probe = GameProbe(self._filters)
+            from .filters import LimitedAmmo
+            self.limited_ammo = LimitedAmmo(self._filters)
+        return self._filters
+
+    def crimson(self):
+        if getattr(self, "_crimson", None) is None:
+            from .crimson_trap import CrimsonTrap
+            self._crimson = CrimsonTrap(self)
+        return self._crimson
+
+    def horde_active(self) -> bool:
+        return self.horde is not None and self.horde.active
+
+    def horde_hud(self) -> Optional[str]:
+        return self.horde.hud() if self.horde is not None else None
+
+    def horde_results(self):
+        h = self.horde
+        if h is None or h.results is None:
+            return None
+        board, h.results = h.results, None
+        return board
+
+    def enemy_class_of(self, obj: int) -> Optional[str]:
+        from .enemy_watch import EnemyWatch
+        watch = getattr(self, "enemy_watch", None) or EnemyWatch(self.conn, self.flags_ptr)
+        return watch.class_of(obj)
+
+    def _game_effects_tick(self, number: Optional[int]):
+        """In-game traps (2026-12-20): the game's filters, the Crimson Head Trap, the unit watch."""
+        now = time.time()
+        try:
+            c = self.crimson()
+            if not c.models_on and getattr(self, "crimson_traps", False):
+                c.ensure_models()             # em10 everywhere from the next room on (appears at once)
+            c.tick(number, now)
+            self.filters()                        # the bonus guns use real rounds (2026-12-21)
+            self.limited_ammo.tick(now)
+            if getattr(self, "_filters", None) is not None:
+                self._filters.tick()
+                self.unit_watch.tick(now)
+                if getattr(self, "game_probe", None) is not None:
+                    self.game_probe.tick(now)
+        except Exception:
+            log.debug("In-game trap tick failed", exc_info=True)
+
+    def _horde_tick(self, inv: int, flags: int, number: Optional[int]):
+        """Main Hall defence (client/horde.py). A copy left from a client that closed mid-mode
+        puts Jill's inventory and box back first."""
+        h = self._horde()
+        if self.state.horde and not h.active:
+            # the client closed mid-mode. Only if the game is still in it (Main Hall, the mode's
+            # loadout: nothing but a Handgun) are the items put back; a game that was restarted
+            # and loaded a save already has its own items, which must not be overwritten.
+            # 2026-12-20 12:46 (TessarionAM lost his key items): he had bought a Shotgun and a Green
+            # Herb, so "nothing but a Handgun" failed, the copy was dropped and the game kept the mode's
+            # items. The item box still being the shop is the sure sign the game is still in the mode.
+            if h.box_is_shop(inv) or (number == 0x106 and h.looks_like_loadout(inv)):
+                log.info("Main Hall defence was running when the client closed - putting Jill's items back.")
+                h.restore(inv, flags, self.state.horde)
+                self.notices.append("Main Hall defence ended (the client restarted). Your items are back.")
+            else:
+                log.info("Main Hall defence: an old copy of the items was left from a closed client - "
+                         "the loaded save has its own, so it isn't used (kept in the backups).")
+            h._end()
+            return
+        if h.active:
+            waiting = max(0, len(self.last_received) - self.state.delivered)
+            if waiting > h.waiting:
+                self.notices.append(f"{waiting} item{'s' * (waiting != 1)} from the multiworld "
+                                    f"{'are' if waiting != 1 else 'is'} waiting for you.")
+            h.waiting = waiting
+            h.tick(inv, flags, number, self._jill_position(), time.time())
+
+    def _message_probe(self, inv: int, number: Optional[int]):
+        """Research (2026-12-18, Main Hall defence minigame): log where Jill is whenever a game
+        message opens (state +0x30 = 4), so the front door's spot and message can be found."""
+        try:
+            state = struct.unpack("<I", self.conn.read_bytes(inv + TALK_STATE, 4))[0]
+        except Exception:
+            return
+        was, self._msg_state = getattr(self, "_msg_state", None), state
+        if state == 4 and was != 4:
+            pos = self._jill_position()
+            log.info("Message opened in room %s at %s.", f"{number:#x}" if number else "?",
+                     tuple(round(v) for v in pos) if pos else "?")
+            from .horde import FRONT_DOOR, FRONT_DOOR_RADIUS, MAIN_HALL, near
+            if self.horde_enabled and number == MAIN_HALL and near(pos, FRONT_DOOR, FRONT_DOOR_RADIUS):
+                flags = self._ptr(self.flags_ptr)
+                if flags:
+                    self._horde().door_used(inv, flags, time.time())
+
+    def _has_signal_rockets(self, inv: int) -> bool:
+        slots = self._slots(inv)[:8]
+        box = parse_slots(self.conn.read_bytes(inv + hv.ITEM_BOX_OFFSET, (hv.ITEM_BOX_SLOTS - 2) * SLOT.size))
+        return any(iid == SIGNAL_ROCKETS_ID for iid, _q in list(slots) + list(box))
+
+    def _fuse_in(self) -> bool:
+        try:
+            flags = self._ptr(self.flags_ptr)
+            return bool(flags and self.conn.read_bytes(flags + FUSE_IN[0], 1)[0] >> FUSE_IN[1] & 1)
+        except Exception:
+            return False
+
+    def _heliport_lift_tick(self, inv: int, number: Optional[int]):
+        """Heliport lift both ways - see client/heliport_lift.py."""
+        target = getattr(self, "heli_jump_to", None)
+        if self.heli_lift_jump and number == target:
+            self.heli_lift_jump, self.heli_jump_to = False, None       # arrived: ready for the next ride
+        elif self.heli_lift_jump and number not in (HELIPORT, PASSAGE_TO_HELIPORT):
+            self.heli_lift_jump, self.heli_jump_to = False, None       # left some other way
+            try:
+                if self.jumper is not None and self.jumper.flag() == ARMED:
+                    self.jumper.cancel()
+                    log.info("Heliport lift: Jill left before the jump - cancelled it.")
+            except Exception:
+                pass
+        try:
+            state = struct.unpack("<I", self.conn.read_bytes(inv + TALK_STATE, 4))[0] if inv else 0
+        except Exception:
+            return
+        pos = self.jill_pos if number in (HELIPORT, PASSAGE_TO_HELIPORT) else None
+        now = time.time()
+        up = self.heli_up.update(number, state, pos, now)
+        down = self.heli_lift.update(number, state, pos, now)
+        if up and not self._fuse_in():
+            log.info("Heliport lift: the Fuse Unit isn't in yet - Jill stays here.")
+            return
+        if not (up or down):
+            return
+        if self.shortcut_jump is not None or self.heli_lift_jump or self.lab_lift_jump:
+            return
+        try:
+            # (no Signal Rockets rule any more: "it should work for both" - TessarionAM 2026-12-20 12:32)
+            to = HELIPORT if up else PASSAGE_TO_HELIPORT
+            if self._get_jumper().arm(to, HELIPORT_ELEVATOR):
+                self.heli_lift_jump, self.heli_jump_to = True, to
+                log.info("Heliport lift: message closed at %s - taking Jill %s.", pos,
+                         "up to the Heliport" if up else "down to the Passage to Heliport")
+                self.journal.write(event="heliport_lift_up" if up else "heliport_lift_jump")
+            else:
+                log.warning("Heliport lift: no arrival spot for room 0x%x - not jumping.", to)
+        except Exception as exc:
+            log.warning("Heliport lift: the room jump couldn't be set up (%s).", exc)
+
+    def _lab_lift_tick(self, number: Optional[int]):
+        """Lab Entrance lift after the Tyrant - see client/lab_lift.py. When the game's "no need
+        to go back" message closes at the lift, Jill is taken to the lift in Jessica's Tomb."""
+        if self.lab_lift_jump and number != LAB_ENTRANCE:
+            self.lab_lift_jump = False                 # left some other way: never jump later
+            try:
+                if self.jumper is not None and self.jumper.flag() == ARMED:
+                    self.jumper.cancel()
+                    log.info("Lab Entrance: Jill left before the lift jump - cancelled it.")
+            except Exception:
+                pass
+        try:
+            inv = self._ptr(self.inv_ptr)
+            state = struct.unpack("<I", self.conn.read_bytes(inv + TALK_STATE, 4))[0] if inv else 0
+        except Exception:
+            return
+        pos = self.jill_pos if number == LAB_ENTRANCE else None
+        if not self.lab_lift.update(number, state, pos, time.time()):
+            return
+        if self.shortcut_jump is not None or self.lab_lift_jump:
+            return
+        try:
+            if self._get_jumper().arm(TOMB, FOUNTAIN):
+                self.lab_lift_jump = True
+                log.info("Lab Entrance: lift message closed at %s - taking Jill to Jessica's Tomb.",
+                         pos)
+                self.journal.write(event="lab_lift_jump")
+            else:
+                log.warning("Lab Entrance: no arrival spot for Jessica's Tomb - not jumping.")
+        except Exception as exc:
+            log.warning("Lab Entrance: the room jump couldn't be set up (%s).", exc)
+
     def _gate_tick(self, flags: int, inv: int, received: List[Incoming], number: Optional[int]):
-        """Stone & Metal gate holder - see SM_GATE_BYTE."""
+        """Stone & Metal gate - "locked" (TessarionAM 2026-12-18 12:51: "once we put the stone and
+        metal in the gate for the player ... never let him take it back out").
+        Once the gate has been filled - the object received, a Courtyard-side start, or the player
+        putting their own object in - it stays filled for good, and Jill always keeps exactly the
+        objects she had (she needs one at the Altar):
+          * putting her own object in gives it straight back;
+          * taking the object out of the gate is undone: the object she got is taken away again
+            and the gate is filled again at once;
+          * +0x304.0 (the game's "taken out" flag) is cleared while she's outside the Roofed
+            Passage - with it on, the room loads in a state where taking the object crashes
+            (test 07, and 12:32 today).
+        No copies, no losses, and the Garden Shed never shuts."""
         try:
             raw = self.conn.read_bytes(flags + SM_GATE_BYTE, 1)[0]
             gate = bool(raw & SM_GATE_BIT)
             placed = bool(self.conn.read_bytes(flags + SM_PLACED_BYTE, 1)[0] & SM_PLACED_BIT)
             taken = bool(self.conn.read_bytes(flags + SM_TAKEN_BYTE, 1)[0] & SM_TAKEN_BIT)
+            slots = self._slots(inv)
             last, self._gate_last = self._gate_last, (gate, placed)
-            if self._gate_copy is not None:
-                before, since = self._gate_copy
-                plan = plan_removal(before, self._slots(inv), SM_OBJECT_ID)
-                if plan == [] and time.time() - since < SM_COPY_WAIT:
-                    return                                   # the copy isn't in the inventory yet
-                self._gate_copy = None
-                if plan and self._apply(inv, plan, self._slots(inv)):
-                    log.info("Stone & Metal gate: took away the copy picked up from the open gate.")
-                    self.notices.append("The gate keeps its Stone & Metal Object - it stays open for you.")
-                    self.journal.write(event="sm_gate_copy_removed")
-                elif plan is None:
-                    log.warning("Stone & Metal gate: the inventory changed unexpectedly - left it alone.")
-            elif (last is not None and last[0] and not gate and not last[1] and number == ROOFED_PASSAGE
-                  and self._last_gate_slots is not None):
-                # the drawn object was taken from a gate the client opened: a free copy
-                self._gate_copy = (self._last_gate_slots, time.time())
-                return
+            before = self._last_gate_slots
+            self._last_gate_slots = slots
             received_sm = any(i.game_id == SM_OBJECT_ID for i in received[:self.state.delivered])
-            if not gate and (received_sm or taken or self.gate_open):
+            # 1. a pending take-back: remove the object it gave her
+            if self._gate_copy is not None:
+                snap, since = self._gate_copy
+                plan = sm_copy_removal(snap, slots)
+                if plan == [] and time.time() - since < SM_COPY_WAIT:
+                    return                                   # not in the inventory yet
+                self._gate_copy = None
+                if plan and self._apply(inv, plan, slots):
+                    log.info("Stone & Metal gate: the object stays in the gate (taken back out of "
+                             "the inventory).")
+                    self.notices.append("The Stone & Metal Object stays in the gate - it's open for good.")
+                    self.journal.write(event="sm_gate_copy_removed")
+                    self._last_gate_slots = self._slots(inv)
+            # 2. the player puts their own object in: the gate is now held, and she gets it back
+            if last is not None and not last[1] and placed and before is not None:
+                gone = [k for k, ((bi, bq), (ai, aq)) in enumerate(zip(before[:8], slots[:8]))
+                        if bi == SM_OBJECT_ID and (ai != SM_OBJECT_ID or aq < bq)]
+                if gone:
+                    k = gone[0]
+                    bi, bq = before[k]
+                    self._apply(inv, [(k, (SM_OBJECT_ID, bq))], slots)
+                    log.info("Stone & Metal gate: you put your object in - it stays there for good "
+                             "and you keep yours for the Altar.")
+                    self.notices.append("The gate keeps a Stone & Metal Object for good - you keep yours.")
+                    self._last_gate_slots = self._slots(inv)
+                if not self.state.sm_gate_hold:
+                    self.state.sm_gate_hold = True
+                    self.state_file.save(self.state)
+            hold = self.state.sm_gate_hold or received_sm or self.gate_open or taken
+            if hold and not self.state.sm_gate_hold:
+                self.state.sm_gate_hold = True
+                self.state_file.save(self.state)
+            # 3. taken out of a held gate (in the room): undo it
+            if (hold and last is not None and last[0] and not gate and number == ROOFED_PASSAGE
+                    and before is not None):
+                self._gate_copy = (before, time.time())
                 self.conn.write_bytes(flags + SM_GATE_BYTE, bytes([raw | SM_GATE_BIT]))
-                why = ("taken back off the gate" if taken else "received" if received_sm
-                       else "put in for you: your start room is on the Courtyard side")
-                log.info("Stone & Metal gate: kept open (the object was %s).", why)
+                return
+            # 3b. whatever the timing (2026-12-18 16:04, TessarionAM's seed: the gate was refilled 9
+            # times but the object taken the first time stayed in her inventory - a copy), she never
+            # leaves the Roofed Passage with more objects than she brought in
+            count = sum(q or 1 for i, q in slots[:8] if i == SM_OBJECT_ID)
+            if number != ROOFED_PASSAGE:
+                self._sm_expected = None
+            elif self._sm_expected is None:
+                self._sm_expected = count            # what she walked in with
+            elif hold and count > self._sm_expected and self._gate_copy is None:
+                extra = [k for k, (i, _q) in enumerate(slots[:8]) if i == SM_OBJECT_ID]
+                k = extra[-1]
+                qty = slots[k][1]
+                new = (SM_OBJECT_ID, qty - 1) if qty > 1 else (0, 0)
+                if self._apply(inv, [(k, new)], slots):
+                    log.info("Stone & Metal gate: an extra object (%d, she came in with %d) was taken "
+                             "back - the gate keeps its own.", count, self._sm_expected)
+                    self.notices.append("The Stone & Metal Object stays in the gate - it's open for good.")
+                    self._last_gate_slots = self._slots(inv)
+            elif count < self._sm_expected and not hold:
+                self._sm_expected = count
+            # 4. never let the room load with the crash state
+            if taken and number != ROOFED_PASSAGE:
+                tb = self.conn.read_bytes(flags + SM_TAKEN_BYTE, 1)[0]
+                self.conn.write_bytes(flags + SM_TAKEN_BYTE, bytes([tb & ~SM_TAKEN_BIT & 0xFF]))
+                log.info("Stone & Metal gate: cleared the 'taken out' flag (+0x304.0) so the gate "
+                         "can't crash the game.")
+            # 5. keep it filled
+            if hold and not gate:
+                self.conn.write_bytes(flags + SM_GATE_BYTE, bytes([raw | SM_GATE_BIT]))
+                log.info("Stone & Metal gate: kept filled (%s).", "received" if received_sm else
+                         "Courtyard-side start" if self.gate_open else "held since it was first filled")
                 if not self._gate_logged:
                     self.notices.append("The Roofed Passage gate to the Garden Shed is open for good.")
                     self._gate_logged = True
-            self._last_gate_slots = self._slots(inv)
-        except Exception as exc:
-            log.debug("Stone & Metal gate: %s", exc)
+        except Exception:
+            log.warning("Stone & Metal gate check failed", exc_info=True)
+
+    @staticmethod
+    def _spot_state(bits: Dict[str, bool]):
+        """Tell the tracker whether the spot-event pickups (Armor Key, Helmet Key spots) are taken in
+        the save that's loaded now (logic_tracker.SPOT_TAKEN)."""
+        from ..data import EVENT_SPOT_CHECK
+        from .. import logic_tracker
+        state = {spot: bool(bits[spot]) for spot in EVENT_SPOT_CHECK.values() if spot in bits}
+        if state != logic_tracker.SPOT_TAKEN:
+            log.info("Spot pickups in this save: %s", ", ".join(
+                f"{k} {'taken' if v else 'still there'}" for k, v in sorted(state.items())))
+            logic_tracker.SPOT_TAKEN.clear()
+            logic_tracker.SPOT_TAKEN.update(state)
+
+    def _hide_collected(self, flags: int, bits: Dict[str, bool], number: Optional[int], masked):
+        """2026-12-18 (TessarionAM): after loading an older save, pickups whose check was already
+        sent are back in the game and give nothing. The client marks them as taken (their pickup
+        flag on), so they're gone - but only in rooms Jill isn't in (a room already loaded keeps
+        its items until she comes back; taking one there still gives nothing, as before).
+        Left alone: story hand-overs (Barry, Wesker), pickups that start an event (the Armor Key
+        ceiling, Plant 42's Helmet Key), rooms with a story scene (SCENE_ROOMS: the Enrico Room's
+        crank froze the game), missable checks, Wrong Door rooms, and anything the
+        player put back themselves this session. Bits it sets count as already seen (no "Check
+        found", nothing taken back)."""
+        if not self.server_checked:
+            return
+        rooms = _pickup_room_of()
+        todo = []
+        for name in self.server_checked:
+            if (name not in bits or bits[name] or name in HIDE_SKIP or name in masked or name in self.put_back
+                    or name in self.maybe_put_back):
+                continue
+            room = rooms.get(name)
+            if room is None or room == number or (room in SCENE_ROOMS and name not in SCENE_SAFE_PICKUPS):
+                continue
+            todo.append(name)
+        if not todo:
+            return
+        for name in todo:
+            off, bit, _ = DETECTED_PICKUPS[name]
+            byte = self.conn.read_bytes(flags + off, 1)[0]
+            self.conn.write_bytes(flags + off, bytes([byte | 1 << bit]))
+            bits[name] = True
+        log.info("Already collected, so marked as taken in the game (%d): %s", len(todo),
+                 ", ".join(sorted(todo)[:12]) + (" ..." if len(todo) > 12 else ""))
+
+    def _holds_sm(self, inv: int) -> bool:
+        """Jill has a Stone & Metal Object: in her inventory or in the item box."""
+        if any(i == SM_OBJECT_ID for i, _q in self._slots(inv)[:8]):
+            return True
+        box = self.conn.read_bytes(inv + hv.ITEM_BOX_OFFSET, SEED_TAG_SLOT * SLOT.size)
+        return any(SLOT.unpack_from(box, i * SLOT.size)[0] == SM_OBJECT_ID for i in range(SEED_TAG_SLOT))
 
     def _lift_tick(self, flags: int, number: Optional[int]):
         """Courtyard lifts follow Jill's floor (see LIFT_FLAGS_BYTE). Written once per change of
@@ -887,17 +1750,24 @@ class GameBridge:
                     wd.start(number, was.get("sender", "someone"), bool(was.get("themed")), self.rng)
                     wd.s["session"] = self.session_token
                 return
-        was_active = wd.active
+        was_active, told = wd.active, bool(wd.s.get("told"))
         wd.update(self.conn, flags, number, pid, lambda r: self.pickups_by_room.get(r, []),
                   self.room_checks.get)
         if was_active and not wd.active:
-            self.fun_done.append((time.time(), WRONG_DOOR))     # back home: announce it now
+            # back home: Archipelago's own line now. In the client's log only, if the screen already said it.
+            self.fun_done.append((time.time(), WRONG_DOOR, None, told))
         self.notices.extend(wd.notices)
         wd.notices.clear()
 
     def ensure_game(self) -> bool:
         if self.conn is not None:
-            return True
+            if getattr(self.conn, "module_base", 0) is not None:
+                return True
+            # 2026-12-18 12:32:36 (TessarionAM): the game crashed and the connection forgot its
+            # module base - every tick then failed (334 tracebacks) instead of waiting for the game
+            log.info("The game has closed - waiting for it to start again.")
+            self.conn = None
+            self.stalker_ctl = None
         try:
             self.conn, self.inv_ptr, self.flags_ptr = self._connect()
             # Jill's character manager pointer sits at a fixed distance from the flags pointer
@@ -949,6 +1819,20 @@ class GameBridge:
     def _ptr(self, address: int) -> int:
         return int.from_bytes(self.conn.read_bytes(address, 4), "little")
 
+    def rockets_state_now(self):
+        """(Signal Rockets in the inventory or box, any other item there) read live; None if unknown."""
+        try:
+            if not self.conn:
+                return None
+            inv = self._ptr(self.inv_ptr)
+            if not inv:
+                return None
+            box = parse_slots(self.conn.read_bytes(inv + hv.ITEM_BOX_OFFSET, (hv.ITEM_BOX_SLOTS - 2) * SLOT.size))
+            ids = [iid for iid, _q in list(self._slots(inv)[:8]) + list(box) if iid]
+            return SIGNAL_ROCKETS_ID in ids, any(i != SIGNAL_ROCKETS_ID for i in ids)
+        except Exception:
+            return None
+
     def inventory_empty_now(self) -> bool:
         """Jill's 8 inventory slots are all empty right now (read live; False if unknown).
         Used by the helicopter-ending check, which must work while no game is "loaded"."""
@@ -975,10 +1859,32 @@ class GameBridge:
     def _tick(self, received: List[Incoming]) -> Optional[set]:
         if not self.ensure_game():
             return None
+        # While the client is disconnected the received list is empty (TessarionAM's overnight log,
+        # 2026-12-20 00:45:41: with 0 "received", Barry's Magnum, the Assault Shotgun, the Lock Pick
+        # and the Master Key were all taken back as extras). Nothing that compares the game against
+        # the received items may run until the list has caught up with what was delivered.
+        synced = len(received) >= self.state.delivered
+        self._error_box_tick()
         try:
             self._flag_watch_tick()
         except Exception:
             log.debug("Flag watch failed", exc_info=True)
+        ctl = getattr(self, "stalker_ctl", None)
+        if ctl is not None:
+            if ctl.conn is not self.conn:
+                self.stalker_ctl = None            # the game restarted: its memory changes are gone
+            else:
+                try:
+                    if not self.horde_active():        # Main Hall defence: the stalker waits
+                        ctl.tick(self.current_room, paused=self._game_paused(), held=self._jill_busy())
+                except Exception:
+                    log.warning("Stalker tick failed", exc_info=True)
+        if getattr(self, "enemy_watch", None) is not None:
+            try:
+                self.enemy_watch.rebind(self.conn, self.flags_ptr)
+                self.enemy_watch.tick(self.current_room)
+            except Exception:
+                log.debug("Enemy watch failed", exc_info=True)
         if (self.door_skip and self.door_skip_pid != getattr(self.conn, "pid", None)
                 and time.time() >= self.door_skip_retry):
             self.set_door_skip(True)
@@ -996,13 +1902,13 @@ class GameBridge:
                 self.window.ensure(getattr(self.conn, "pid", 0))
             except Exception as exc:
                 log.debug("Borderless window: %s", exc)
+        self._scene_saves_tick()
         try:
             inv, flags = self._ptr(self.inv_ptr), self._ptr(self.flags_ptr)
             if inv == 0 or flags == 0:          # title screen / loading
                 self._autoload_tick()
                 self.last_bits, self.last_inv, self.pending_removals = None, None, []
                 self.as_room, self.as_armed = None, False
-                self.last_spray = self.last_inv_spray = None
                 self._lift_room = None           # a loaded save sets its lifts again
                 self._gate_last = self._gate_copy = None
                 self._kill_last = None           # a load sets many kill bits at once
@@ -1020,9 +1926,7 @@ class GameBridge:
                 # Key Map shortcuts also unlock on Jill being seen in the room (TessarionAM,
                 # 2026-12-17: the Cabin's never did - the game turns its visited flag off again;
                 # the 11-10 recording, 17:50:15, +0x347.4 off on entering the Cabin)
-                if number in SHORTCUT_ROOMS and number not in self.state.rooms_seen:
-                    self.state.rooms_seen.append(number)
-                    self.state_file.save(self.state)
+                # - see _shortcut_seen: only in this seed's own save
             self._box_debug(flags)
             self.current_room = number
             self._door_list_check(number)
@@ -1030,11 +1934,40 @@ class GameBridge:
             self._wrong_door_tick(flags, number)
             self._shortcut_tick(flags, number)
             if self.save_known_ours and self._jill_present():
+                if synced:
+                    self._abilities_tick(received, number)
                 self._lock_tick(inv, number)
                 self._knob_tick(flags)
+                self._shortcut_seen(number)
+                self._attic_shotgun_tick(flags, number)
+                self._ammo_shown_tick()
+                self._empty_launcher_tick(inv)
+                self._always_there_tick()
+                self._dog_gate_tick(flags, number)
                 self._lift_tick(flags, number)
-                self._gate_tick(flags, inv, received, number)
+                if synced:
+                    self._gate_tick(flags, inv, received, number)
                 self._aqua_exit_tick(flags, number)
+                self._heliport_door_tick(flags, inv, number)
+                self._ceiling_trap_tick(flags, number)
+                self._crimson_tick(flags)
+                self._stalker_auto_tick(inv)
+                self._enemy_rando_tick()
+                if synced:
+                    self._documents_tick(flags, received)
+                    self._souls_tick(flags, received, number)
+                    self._license_tick(inv, received, number)
+                    self._hints_tick(inv, received, number)
+                self._codes_tick(inv)
+                self._dogs_tick(inv, flags, number)
+                self._puzzles_tick(inv, number)
+                self._guns_tick()
+                self._titles_tick()
+                self._note_tick()
+            self._spider_push_tick()
+            self._lab_lift_tick(number)
+            self._heliport_lift_tick(inv, number)
+            self._message_probe(inv, number)
             self.jill_pos = self._jill_position()
             self._check_position(number)
             try:                                # Key Map: doors you've unlocked show as ordinary doors
@@ -1042,15 +1975,17 @@ class GameBridge:
                 self.unlocked_flags = frozenset(n for n in range(256) if table[n // 8] >> (n % 8) & 1)
             except Exception:
                 pass
+            slots, defense = self._slots(inv), self._defense(inv)     # before the flags: see _before_pickup
             zone = self.conn.read_bytes(flags + ZONE[0], ZONE[1] - ZONE[0])
             bits = {name: bool(zone[off - ZONE[0]] >> bit & 1)
                     for name, (off, bit, _) in DETECTED_PICKUPS.items()}
+            for name, alts in ALT_FLAGS.items():
+                if name in bits and any(zone[o - ZONE[0]] >> b & 1 for o, b in alts):
+                    bits[name] = True
             masked = self.wrong_door.masked()
             for name in masked:
                 if name in bits:
                     bits[name] = False          # flags the Wrong Door Trap set: not pickups
-            slots = self._slots(inv)
-            defense = self._defense(inv)
             if self.mapper:
                 picked = struct.unpack("<i", self.conn.read_bytes(inv + hv.LAST_PICKED_ITEM_OFFSET, 4))[0]
                 self.mapper.update(zone, slots + virtual_slots(defense), picked=picked,
@@ -1062,6 +1997,9 @@ class GameBridge:
                 # about to play (seed test 3, 2026-11-11: items "delivered" at the title screen
                 # were wiped by New Game). Touch nothing until Jill is really in the game.
                 self._autoload_tick()
+                # the next game may be another save: check it before the door / gate fixes above write
+                # to it again (2026-12-20 15:55:20: they ran on a save before its seed check)
+                self.save_known_ours = False
                 return None
             if self.autoloader is not None and self.autoloader.armed:
                 self.autoloader.disarm("Jill is back in the game")
@@ -1073,6 +2011,16 @@ class GameBridge:
                 # a save from another seed / a vanilla save: its flags would send this seed's
                 # checks and deliveries would go into the wrong game (seed test 4, 02:21: 244
                 # checks sent at once after loading an old Laboratory save). Do nothing at all.
+                # (our changes to the game's rules go back to normal for it)
+                self._documents_tick(flags, [], ours=False)
+                self._souls_tick(flags, [], number, ours=False)
+                self._codes_tick(inv, ours=False)
+                self._dogs_tick(inv, flags, number, ours=False)
+                self._puzzles_tick(inv, number, ours=False)
+                self._guns_tick(ours=False)
+                self._titles_tick(ours=False)
+                self._map_text_off()
+                self._abilities_tick([], number, ours=False)
                 return None
             if self.random_start and not self.state.start_swapped:
                 self._swap_start(inv, number, bits, slots)
@@ -1080,27 +2028,53 @@ class GameBridge:
             if self.random_start and self.state.start_swapped:
                 self._unequip_missing(inv, slots)
             self._guard(inv, bits, slots)
+            start = (self.state.delivered, slots, defense)
             self._defense_tick(inv)
-            self._excess_weapon_tick(inv, number, received)
+            if not self.horde_active() and synced:
+                self._excess_weapon_tick(inv, number, received)
+            if synced and not box_open and not self._menu_open(inv):
+                self._restore_wrong_takebacks(inv, received)
             self._setup_start_box(inv, number, bits)
             self._start_room_tick(number, bits)
-            self._heliport_lift_warning(inv, number)
+            # (the "lift only goes up once" warning is gone: the lift goes both ways now - TessarionAM
+            # 2026-12-20 12:16 "Once this is fixed we can remove the warning")
             if not box_open:                  # the records may be mid-edit in the box screen
                 self._check_save_marker(inv, bits)
             self.last_received = received
-            self._deliver(inv, received)
-            self._trap_queue_tick()
+            self._horde_tick(inv, flags, number)
+            self._game_effects_tick(number)
+            horde = self.horde_active()
+            if not horde:                       # Main Hall defence: items and traps wait
+                self._deliver(inv, received)
+                self._trap_queue_tick()
             self._infinite_ammo(inv)
             self._flush_timed_notices()
-            self._autosave(number)
-            self._box_reminder(number)
+            if not horde:
+                self._autosave(number)
+                self._box_reminder(number)
             self._box_open_poll()
+            self._box_sound_tick(inv)
             self.last_bits = bits
+            self._spot_state(bits)
+            if not horde:
+                self._hide_collected(flags, bits, number, masked)
+            if not horde:
+                self._barry_tick(inv, number)
             self.last_inv = self._slots(inv)
+            now = time.time()
+            counts: Dict[int, int] = {}
+            for iid, qty in self.last_inv:
+                if iid:
+                    counts[iid] = counts.get(iid, 0) + 1
+            self.inv_hist = [h for h in self.inv_hist if h[0] >= now - PUT_BACK_WINDOW] + [(now, counts)]
             self.last_def = self._defense(inv)
-            self._spray_watch(inv)
+            self.last_start = start
+            if not horde:
+                self._lost_checks_tick(flags)
             checked = {name for name, on in bits.items() if on}
             checked |= self._room_entries(flags, number)
+            if not horde:
+                self._map_seen_tick(flags, number)
             self._kill_watch(flags, number)
             checked |= self._boss_rush(flags, number)
             checked |= self.extra_checked
@@ -1144,6 +2118,11 @@ class GameBridge:
         except Exception:
             return set()
         dead = {name: bool(table[off - 0x26C] >> bit & 1) for name, _room, (off, bit), _req in BOSSES}
+        # The game switches the Tyrant's bit off again in the last scene; without this, beating another boss after him
+        # could never finish the Boss Rush (found in the log of 2026-12-24)
+        if not dead["Tyrant Defeated"]:
+            from .stalker import TYRANT_OVER
+            dead["Tyrant Defeated"] = bool(self.conn.read_bytes(flags + TYRANT_OVER[0], 1)[0] >> TYRANT_OVER[1] & 1)
         for name, on in dead.items():
             if on and self.bosses_dead.get(name) is False:
                 left = sum(1 for v in dead.values() if not v)
@@ -1154,41 +2133,120 @@ class GameBridge:
                                                         "All seven - the Signal Rockets are coming."), None)],
                                      "info"))
         self.bosses_dead = dead
-        if number == MAIN_LAB_ROOM and self.boss_warned_room != number:
-            missing = [n.replace(" Defeated", "") for n, on in dead.items() if not on and n != "Tyrant Defeated"]
-            if missing:
-                self.notices.append(("Boss Rush: still alive - " + ", ".join(missing) + ". After the Tyrant "
-                                     "the Laboratory self-destructs and you can't go back for them!", "warning"))
-                log.warning("Boss Rush: Main Laboratory reached with bosses left: %s", ", ".join(missing))
-        self.boss_warned_room = number
         return {BOSS_RUSH_LOCATION} if all(dead.values()) else set()
 
     def bosses_status(self) -> List[str]:
         from ..data import BOSSES
-        return [f"{name.replace(' Defeated', '')}: {'dead' if self.bosses_dead.get(name) else 'alive'}"
+        return [f"{name.replace(' Defeated', '')}: {'Dead' if self.bosses_dead.get(name) else 'Alive'}"
                 for name, *_rest in BOSSES]
 
-    def _spray_watch(self, inv: int):
-        """Using an Insecticide Spray removes the Gallery's own spray from the game (TessarionAM,
-        2026-11-13), so that check could never be done. It only ever holds junk (data.MISSABLE),
-        so when the number of sprays in the inventory + box goes down, send it. A drop for any
-        other reason (taken back after its pickup, an older save loaded) is harmless: the check
-        is junk either way."""
-        try:
-            in_inv = [s[0] for s in self._slots(inv)[:8]].count(INSECTICIDE_ID)
-            if in_inv == self.last_inv_spray and self.last_spray is not None:
-                return          # nothing left the inventory: the box needn't be read (2 KB)
-            self.last_inv_spray = in_inv
-            box = self.conn.read_bytes(inv + hv.ITEM_BOX_OFFSET, SEED_TAG_SLOT * SLOT.size)
-            count = in_inv + sum(1 for i in range(SEED_TAG_SLOT)
-                                 if SLOT.unpack_from(box, i * SLOT.size)[0] == INSECTICIDE_ID)
-        except Exception:
+    BARRY = "Main Hall - Acid Shells (Barry)"
+
+    def _barry_tick(self, inv: int, number: Optional[int]):
+        """Barry gives Jill six Acid Shells in the Main Hall. His scene sets no pickup flag, so: the shells she carries (in the
+        Grenade Launcher too) go up by exactly six, nothing else changes, no box or menu or load in between. They are
+        taken back like any pickup's own item, and the check is sent."""
+        shells, loaded, given = 19, 8, 6
+        slots, played = self._slots(inv)[:8], struct.unpack("<f", self.conn.read_bytes(inv + PLAY_TIME, 4))[0]
+        was, self._barry = getattr(self, "_barry", None), (slots, played, self.state.delivered)
+        byte, bit, _item = DETECTED_PICKUPS[self.BARRY]
+        flags = self._ptr(self.flags_ptr)
+        if self.conn.read_bytes(flags + byte, 1)[0] >> bit & 1:      # picked up from the floor (barry_shells.py), or had
             return
-        if (self.last_spray is not None and count < self.last_spray
-                and SPRAY_CHECK not in self.extra_checked):
-            self.extra_checked.add(SPRAY_CHECK)
-            log.info("An Insecticide Spray was used: the Gallery's spray is gone, its check is sent.")
-        self.last_spray = count
+        if self._box_ui_open() or self._menu_open(inv) or not self._jill_present():
+            self._barry = None
+            return
+        if was is None or number != 0x106 or self.BARRY not in self.seed_checks:
+            return
+        before, then, delivered = was
+        total = lambda some: sum(q for i, q in some if i in (shells, loaded))
+        rest = lambda some: sorted(x for x in some if x[0] not in (shells, 0))
+        if delivered != self.state.delivered or not then <= played <= then + 600 or total(slots) != total(before) + given or rest(slots) != rest(before):
+            return
+        base = inv + hv.INVENTORY_SLOTS_OFFSET
+        for i, (old, new) in enumerate(zip(before, slots)):
+            if old != new:
+                self.conn.write_bytes(base + i * SLOT.size, SLOT.pack(*old))
+        self._barry = (self._slots(inv)[:8], played, delivered)
+        self.extra_checked.add(self.BARRY)
+        now = self.conn.read_bytes(flags + byte, 1)[0]
+        self.conn.write_bytes(flags + byte, bytes([now | 1 << bit]))
+        log.info("Barry's Acid Shells: taken back, the check is sent.")
+
+    def _lost_checks_tick(self, flags: int):
+        """What the game has taken away for good (data.LOST_CHECKS) sends its checks. Read from the game's own flags, so
+        it also counts when the client wasn't running at that moment."""
+        from ..data import LOST_CHECKS
+        for (byte, bit), names in LOST_CHECKS.items():
+            if self.conn.read_bytes(flags + byte, 1)[0] >> bit & 1 and not self.extra_checked.issuperset(names):
+                self.extra_checked.update(names)
+                log.info("Gone from the game, sent: %s.", ", ".join(names))
+
+    def _dogs_tick(self, inv: int, flags: int, room, ours: bool = True):
+        """dog_statues: this seed's directions, the diary while the menu is open, the signpost in its room."""
+        from .dog_statues import ROOM, VANILLA, DogStatues
+        want = self.dog_statues if ours and self.dog_statues else VANILLA
+        dogs = self._hook("Dog statues", DogStatues, want is not VANILLA)
+        if dogs is None:
+            return
+        try:
+            dogs.set_ways(want)
+        except Exception as exc:
+            if getattr(self, "_dogs_warned", None) is not self.conn:
+                self._dogs_warned = self.conn
+                log.warning("Dog statues couldn't be set: %s", exc)
+            return
+        try:
+            if want is not VANILLA and self._menu_open(inv):
+                dogs.write_diary()
+            elif want is not VANILLA and room == ROOM:
+                dogs.write_sign(self.dog_sign)
+        except Exception:
+            log.debug("Dog statue texts failed", exc_info=True)
+
+    def _puzzles_tick(self, inv: int, room, ours: bool = True):
+        """random_puzzles (knights, clock, gallery, books): this seed's answers in the game, and in their files while the menu is open."""
+        from . import armor_room, books, clock, gallery
+        from .file_hints import FileHints, clock_text, knights_text
+        from ..data import CLOCK_FILE, KNIGHTS_FILE
+        want = self.puzzles if ours else {}
+        for key, name, cls, give, own in (
+                ("knights", "Armor Room", armor_room.ArmorRoom, "set_order", armor_room.VANILLA),
+                ("clock", "Dining Room clock", clock.Clock, "set_hands", clock.VANILLA),
+                ("books", "Room 003", books.Books, "set_order", books.VANILLA),
+                ("gallery", "Large Gallery", gallery.Gallery, "set_colours", gallery.VANILLA)):
+            # made in every game: a seed without the puzzle, or another save, gets the game's own back
+            hook = self._hook(name, cls, True)
+            if hook is None or getattr(self, f"_warned_{key}", None) is self.conn:
+                continue
+            try:
+                getattr(hook, give)(want.get(key) or own)
+            except Exception as exc:
+                setattr(self, f"_warned_{key}", self.conn)
+                log.log(logging.WARNING if key in want else logging.DEBUG, "%s couldn't be set: %s", name, exc)
+        texts = self._hook("Hint files", FileHints, bool(want))
+        if texts is None or not want:
+            return
+        try:
+            if self._menu_open(inv):
+                texts.write_answers({f: t(want[k]) for k, f, t in (("knights", KNIGHTS_FILE, knights_text),
+                                                                   ("clock", CLOCK_FILE, clock_text)) if k in want})
+            elif room == clock.ROOM and "clock" in want:
+                texts.write_room(room, clock.PICTURE, "the picture", clock.picture_text(self.clock_picture))
+        except Exception:
+            log.debug("Puzzle texts failed", exc_info=True)
+
+    BEHIND_THE_DOGS, DOG_GATE = 0x312, (0x225, 4)         # Small Headstone Area; flag (1, 0x4C) = the gate is open
+
+    def _dog_gate_tick(self, flags: int, room):
+        """Coming from the Cabin's side the switches are behind the closed gate: once Jill is past it, it is open."""
+        if room != self.BEHIND_THE_DOGS or self.wrong_door.active:
+            return
+        byte, bit = self.DOG_GATE
+        now = self.conn.read_bytes(flags + byte, 1)[0]
+        if not now >> bit & 1:
+            self.conn.write_bytes(flags + byte, bytes([now | 1 << bit]))
+            log.info("Muddy Path: the dogs' gate is open, Jill came from the other side.")
 
     def _swap_start(self, inv: int, room: Optional[int], bits: Dict[str, bool], slots):
         """Random starting inventory: on a brand-new game (Main Hall, nothing picked up, exactly
@@ -1242,7 +2300,7 @@ class GameBridge:
         if not obj:
             return
         held = self._u32(obj + JILL_HELD_WEAPON)
-        stray = held != 0 and not any(sid == held + 1 for sid, _ in slots[:8])
+        stray = held != 0 and not any(0 < sid < len(WEAPON_KIND) and WEAPON_KIND[sid] == held for sid, _ in slots[:8])
         # 2026-11-15 (TessarionAM: Jill T-posed for a second when the client connected to a save
         # mid-game): the menu-style put-away also ran once per client run with nothing to fix. Now
         # only for a weapon she holds that isn't in her inventory, or straight after the random
@@ -1317,6 +2375,39 @@ class GameBridge:
             log.warning("Couldn't put the held weapon away: %s", exc)
             self.unarm = None
 
+    def _map_seen_tick(self, flags: int, number: Optional[int]) -> None:
+        """TessarionAM 2026-12-20 13:20: "I do want the parts of the map that you have visited to
+        always show that you have been in there." Every room Jill has been in on this seed (any save)
+        is kept in the state file; a loaded save missing a room's "visited" flag gets it back."""
+        if number is None or not self._jill_present():
+            return
+        wd = getattr(self, "wrong_door", None)
+        if wd is not None and getattr(wd, "s", None):
+            return              # a Wrong Door Trap visit isn't a real visit (its flags are put back)
+        seen = self.state.map_seen
+        if number not in seen and room_visited_flag(number):
+            seen.append(number)
+            self.state_file.save(self.state)
+        block = getattr(self, "visited_block", None)
+        if not block:
+            return
+        fixed = []
+        for room in seen:
+            pos = room_visited_flag(room)
+            if not pos:
+                continue
+            off, bit = pos
+            if not (VISITED[0] <= off < VISITED[1]):
+                continue
+            if not block[off - VISITED[0]] >> bit & 1:
+                cur = self.conn.read_bytes(flags + off, 1)[0]
+                self.conn.write_bytes(flags + off, bytes([cur | (1 << bit)]))
+                fixed.append(room)
+        if fixed:
+            self.visited_block = self.conn.read_bytes(flags + VISITED[0], VISITED[1] - VISITED[0])
+            log.info("Map: %d visited room(s) put back on the map (%s).", len(fixed),
+                     ", ".join(f"{r:#x}" for r in fixed[:12]))
+
     def _room_entries(self, flags: int, number: Optional[int]) -> set:
         """ "First Visit" checks. Verified rooms use the game's saved "room visited" flag (works
         after reloads and for rooms entered while the client was closed); other rooms use the
@@ -1327,7 +2418,8 @@ class GameBridge:
         self.shortcuts_unlocked = frozenset(
             name for name, (room, _f) in SHORTCUTS.items()
             if room in self.state.rooms_seen
-            or (lambda o, b: VISITED[0] <= o < VISITED[1] and visited[o - VISITED[0]] >> b & 1)(*room_visited_flag(room)))
+            or (room not in SEEN_ONLY_SHORTCUTS
+                and (lambda o, b: VISITED[0] <= o < VISITED[1] and visited[o - VISITED[0]] >> b & 1)(*room_visited_flag(room))))
         if self._room_flags_for is not self.room_checks:
             # the rooms' flag positions, worked out once (were recalculated every tick)
             self._room_flags = [(nb, name) + room_visited_flag(nb) for nb, name in self.room_checks.items()]
@@ -1364,7 +2456,7 @@ class GameBridge:
             raw = self.conn.read_bytes(obj + 0x1400, 0x200)
         except Exception:
             return
-        log.info("Death research %s: Jill+0x1400 %s", label, raw.hex())
+        log.debug("Death research %s: Jill+0x1400 %s", label, raw.hex())
 
     def _set_hp(self, obj: int, hp: int):
         self.conn.write_bytes(obj + hv.JILL_HEALTH_OFFSET, struct.pack("<i", hp))
@@ -1376,11 +2468,21 @@ class GameBridge:
             self.last_hp = None
             return
         hp, mx = self._hp(obj)
+        if (self.last_hp is not None and self.last_hp > 0 and hp <= 0 and self.horde_active()):
+            # Main Hall defence: no DeathLink; the autosave made at its start loads by itself
+            self.horde.died()
+            self.last_hp = hp
+            self.as_room, self.as_armed, self.last_load_time = None, False, time.time()
+            self._arm_autoload(force=True)
+            return
         if self.last_hp is not None and self.last_hp > 0 and hp <= 0 and time.time() >= self.ignore_death_until:
             self.jill_died = True
             self.as_room, self.as_armed, self.last_load_time = None, False, time.time()
             log.info("Jill died.")
         if self.last_hp is not None and self.last_hp > 0 and hp <= 0:
+            if self.save_known_ours:
+                self.state.deaths += 1
+                self.state_file.save(self.state)
             self._arm_autoload()                 # any death, Death Link ones included
             ours = time.time() < self.ignore_death_until
             now = time.time()
@@ -1388,6 +2490,12 @@ class GameBridge:
                                  (now + 0.5, "t+0.5"), (now + 2.0, "t+2.0")]
         self._death_snapshot(obj)
         self.last_hp = hp
+        if self.deaths_to_apply and self.horde_active():      # not in the Main Hall defence: it waits
+            if not getattr(self, "_death_waits", False):
+                self._death_waits = True
+                self.notices.append("A Death Link waits until the Main Hall defence is over.")
+            return
+        self._death_waits = False
         if self.deaths_to_apply and hp > 0 and mx > 0:
             self.deaths_to_apply -= 1
             if self.death_link_kill:
@@ -1477,6 +2585,16 @@ class GameBridge:
                      self.state.delivered)
         return False
 
+    def _move_out_of_tag_slot(self, inv: int, iid: int, qty: int) -> bool:
+        """Put the item found in box slot 255 into the first free box slot (not 255/256)."""
+        base = inv + hv.ITEM_BOX_OFFSET
+        data = self.conn.read_bytes(base, SEED_TAG_SLOT * SLOT.size)
+        free = next((i for i in range(SEED_TAG_SLOT) if SLOT.unpack_from(data, i * SLOT.size) == EMPTY), None)
+        if free is None:
+            return False
+        self.conn.write_bytes(base + free * SLOT.size, SLOT.pack(iid, qty))
+        return True
+
     def _tag_address(self, inv: int) -> int:
         return inv + hv.ITEM_BOX_OFFSET + SEED_TAG_SLOT * SLOT.size
 
@@ -1493,6 +2611,7 @@ class GameBridge:
         if (tag_id, tag) == (0, self.seed_tag):
             self.foreign_save = False
             self.save_known_ours = True
+            self.foreign_since = 0.0
             return True
         mid, mcount = SLOT.unpack(self.conn.read_bytes(self._marker_address(inv), SLOT.size))
         why = None
@@ -1501,7 +2620,26 @@ class GameBridge:
         elif not any(bits.values()):
             pass        # nothing picked up yet (e.g. New Game, which keeps the old box records): ours
         elif tag_id != 0:
-            why = "item box slot 255 holds an item (the client keeps this seed's tag there)"
+            # 2026-12-22 (TessarionAM: players, and he once, got this with the right save): an item
+            # stored in box slot 255 (it looks empty in the box screen) while the client wasn't
+            # watching - not running yet, or before the box screen closed - is saved over the tag.
+            # The delivery record in slot 256 survives. It's this seed's save if that record is
+            # this seed's (0 < n <= items received here) and every pickup in the save is a check
+            # this seed has already sent: then the item is moved out and the tag written back.
+            on = {n for n, v in bits.items() if v}
+            if (mid == 0 and 0 < mcount <= self.state.delivered and self.server_checked
+                    and on <= self.server_checked):
+                if self._move_out_of_tag_slot(inv, tag_id, tag):
+                    self.conn.write_bytes(self._tag_address(inv), SLOT.pack(0, self.seed_tag))
+                    log.info("Box slot 255 held item %d x%d over this seed's tag; the save's record "
+                             "(%d received) and pickups match this seed, so the item was moved to a "
+                             "free slot and the tag written back.", tag_id, tag, mcount)
+                    self.foreign_save = False
+                    self.save_known_ours = True
+                    self.foreign_since = 0.0
+                    return True
+            why = (f"item box slot 255 holds an item ({tag_id} x{tag}) where the client keeps this "
+                   "seed's tag")
         elif tag != 0:
             why = "it was played with a different seed"
         else:
@@ -1514,10 +2652,20 @@ class GameBridge:
         if why is None:
             self.conn.write_bytes(self._tag_address(inv), SLOT.pack(0, self.seed_tag))
             log.info("This save now belongs to this seed (tag %d written to box slot 255).", self.seed_tag)
+            self.foreign_since = 0.0
             self.foreign_save = False
             self.save_known_ours = True
             return True
         now = time.time()
+        # 2026-12-22: a read while a save is still loading can see half of one game and half of
+        # another (2026-12-20 15:55:20 - the warning, then the next save loaded fine). The client
+        # still does nothing with the save until it passes, but only says so once the same answer
+        # has held for FOREIGN_SETTLE seconds.
+        if not self.foreign_since:
+            self.foreign_since = now
+        self.save_known_ours = False
+        if now - self.foreign_since < FOREIGN_SETTLE:
+            return False
         if not self.foreign_save or now >= self.foreign_notice_at:
             log.warning("This save isn't from this seed (%s). The client does nothing with it - no "
                         "checks, no items. Load this seed's save, or start a new game. If it really "
@@ -1539,6 +2687,9 @@ class GameBridge:
             return
         self.fresh_handled = True
         st = self.state
+        if st.deaths:                            # a new run: the tracker counts from 0
+            st.deaths = 0
+            self.state_file.save(st)
         if st.start_room_done:                   # a new game: the start room jump happens again
             st.start_room_done = False
             self.state_file.save(st)
@@ -1572,6 +2723,8 @@ class GameBridge:
         pid = (id(self.conn), getattr(self.conn, "pid", None))    # one install per game process
         if self.autosaver_pid == pid:
             return self.autosaver
+        if getattr(self.conn, "module_base", 0) is None:
+            return None                                  # the game has just closed
         self.autosaver_pid, self.autosaver, self.as_deadline = pid, None, None
         try:
             key = getattr(self.conn, "build_key", None) or "hd_6699874012183562949"
@@ -1604,6 +2757,524 @@ class GameBridge:
             log.info("Research: set +%#x bit %d %s.", offset, bit, value)
             byte = self.conn.read_bytes(flags + offset, 1)[0]
         return f"+{offset:#x} bit {bit} is {'ON' if byte >> bit & 1 else 'off'} (room {self.current_room or 0:#x})."
+
+    def research_files(self) -> str:
+        """Research (2026-12-18, TessarionAM has the Researcher's Will but its check never sent):
+        every bit of the file flags +0x318..+0x31B that is on, with the file it's mapped to."""
+        from ..data import FILE_CHECKS
+        flags = self._ptr(self.flags_ptr)
+        if not flags:
+            return "No game loaded."
+        mapped = {(off, bit): name for _room, name, off, bit in FILE_CHECKS}
+        raw = self.conn.read_bytes(flags + 0x318, 4)
+        on = [(0x318 + i, b) for i in range(4) for b in range(8) if raw[i] >> b & 1]
+        lines = [f"+{o:#x} bit {b}: {mapped.get((o, b), 'NOT MAPPED')}" for o, b in on]
+        missing = [name for (o, b), name in mapped.items() if (o, b) not in on]
+        log.info("Research: file flags on: %s | mapped but off: %s", "; ".join(lines), ", ".join(missing))
+        return "File flags on:\n  " + "\n  ".join(lines or ["(none)"])
+
+    def set_enemy_watch(self, on: bool) -> str:
+        """Research (2026-12-17): read-only enemy watch, see client/enemy_watch.py."""
+        if not on:
+            self.enemy_watch = None
+            return "Enemy watch off."
+        if not self.conn or not self.flags_ptr:
+            return "Start the game first."
+        from .enemy_watch import EnemyWatch
+        self.enemy_watch = EnemyWatch(self.conn, self.flags_ptr)
+        return "Enemy watch on: enemies in each room go to the client log (read-only)."
+
+    def enemy_report(self) -> str:
+        if not self.conn or not self.flags_ptr:
+            return "Start the game first."
+        from .enemy_watch import EnemyWatch
+        watch = getattr(self, "enemy_watch", None) or EnemyWatch(self.conn, self.flags_ptr)
+        return watch.report(self.current_room, "/enemies")
+
+    def _game_paused(self) -> bool:
+        """For the stalker's clock: True while the inventory, map, files or item box are open, or
+        while the game's own play-time clock stands still (pause menu, loading, cutscenes).
+        Play time: float at game state +0xE474C ("mPlayTime", the game's own property table at
+        0x4ED3AA). It only counts once it has been seen moving, so a wrong guess can't freeze
+        the stalker for good."""
+        try:
+            inv = self._ptr(self.inv_ptr)
+            if not inv:
+                return True
+            if self._menu_open(inv):
+                return True
+            t = self.conn.read_bytes(inv + PLAY_TIME, 4)
+        except Exception:
+            return False
+        now = time.time()
+        last = getattr(self, "_play_time", None)
+        if last is None or t != last[0]:
+            if last is not None and not getattr(self, "_play_time_ok", False):
+                self._play_time_ok = True
+                log.info("Play-time clock found (+%#x) - the stalker pauses with the game.", PLAY_TIME)
+            self._play_time = (t, now)
+            return False
+        return bool(getattr(self, "_play_time_ok", False)) and now - last[1] > 1.5     # it may only tick once a second
+
+    def _enemy_rando_tick(self):
+        """Enemy randomiser (0.9.36, client/enemy_rando.py): installed once per game start."""
+        if not self.enemy_seed or not self.conn:
+            return
+        rando = self.enemy_rando
+        if rando is None or rando.conn is not self.conn:
+            self.enemy_rando = None
+            if self._enemy_rando_failed is self.conn:
+                return
+            from .enemy_rando import EnemyRandomiser
+            from .stalker import shared_lists
+            rando = EnemyRandomiser(self.conn, self.enemy_seed, shared_lists(self.conn),
+                                    getattr(self, "enemy_mode", "ungrouped"))
+            try:
+                rando.install(self.current_room)
+            except Exception as exc:
+                self._enemy_rando_failed = self.conn
+                log.warning("The enemy randomiser could not start: %s", exc)
+                return
+            self.enemy_rando = rando
+        ctl = getattr(self, "stalker_ctl", None)
+        if ctl is not None:
+            ctl.room_enemy_map = rando.room_type
+        try:
+            rando.tick(self.current_room, self.room_since, time.time(), self._ensure_hook(),
+                       bool(ctl is not None and ctl.obj))
+        except Exception:
+            log.warning("Enemy randomiser tick failed", exc_info=True)
+        self._enemy_sounds_tick(rando, bool(ctl is not None and ctl.obj))
+        self._boss_push_tick(rando)
+        self._on_the_floor_tick(rando)
+        from .enemy_fixes import EnemyFixes
+        self._hook("Enemy fixes", EnemyFixes, True)
+
+    def _hook(self, name: str, cls, wanted: bool):
+        """One of the small memory changes (souls, codes): made and installed once per game start, only
+        when this seed uses it. None = not in use / couldn't start (logged once)."""
+        obj = getattr(self, "_h_" + name, None)
+        if obj is not None and obj.conn is self.conn:
+            return obj
+        setattr(self, "_h_" + name, None)
+        if not wanted or getattr(self, "_hf_" + name, None) is self.conn:
+            return None
+        obj = cls(self.conn)
+        try:
+            if hasattr(obj, "install"):
+                obj.install()
+        except Exception as exc:
+            setattr(self, "_hf_" + name, self.conn)
+            log.warning("%s: works as in the normal game (%s).", name, exc)
+            return None
+        setattr(self, "_h_" + name, obj)
+        return obj
+
+    @staticmethod
+    def _names(received: List[Incoming]) -> set:
+        return {i.label.split(" from ")[0] for i in received if no_inventory_item(i.game_id)}
+
+    def _souls_tick(self, flags: int, received: List[Incoming], room, ours: bool = True):
+        from .souls import Souls
+        self.missing_souls = frozenset(self.souls) - self._names(received) if ours else frozenset()
+        for soul, door_room in (("Lisa Trevor's Soul", 0x31A), ("Tyrant's Soul", 0x514)):
+            if soul in self.missing_souls and room == door_room and (soul, room) not in self._ability_told:
+                self._ability_told.add((soul, room))
+                self.notices.append(f"You need {'the ' if soul.startswith('Tyrant') else ''}{soul} to go further here.")
+        souls = self._hook("Boss souls", Souls, ours and bool(self.souls))
+        if souls is not None:
+            try:
+                if souls.update(self.missing_souls, flags, room):
+                    self.notices.append("The coffin stays shut: you need the Crypt Crimson Head's Soul.")
+            except Exception:
+                log.debug("Boss souls tick failed", exc_info=True)
+
+    def note_box(self, name: str, mine: bool, check: str = ""):
+        """A map or file check was just done: name = what was hidden there (client/note_box.py)."""
+        if check and check == getattr(self, "_map_shown", None):
+            return                                      # the game's own message already said it
+        if check in getattr(self, "_notes_said", ()):
+            self._notes_said.discard(check)             # quick_note did, before the server answered
+            return
+        self._note_wait = (getattr(self, "_note_wait", None) or []) + [(name, mine)]
+
+    def quick_note(self) -> bool:
+        """Between two ticks, every frame: is a file just taken, or may its message box come up now? What it held is
+        known since the client connected, so nothing waits for the server (TessarionAM 2026-12-24 16:33: "you can move
+        slightly then the text pop ups it doesn't feel clean"; in his log it was 0.1 to 0.3 s). False: nothing to
+        watch for, the normal tick is enough."""
+        now = time.monotonic()
+        if now - self._note_ready > 0.5 or self.conn is None or self.unarm:
+            self._file_bits = None                      # not in the game, or a save was loaded: start over
+            return False
+        try:
+            left = {n: v for n, v in self.file_holds.items() if n not in self.server_checked}
+            if left:
+                bits = int.from_bytes(self.conn.read_bytes(self._ptr(self.flags_ptr) + FILE_BITS, 4), "little")
+                new, self._file_bits = bits & ~(bits if self._file_bits is None else self._file_bits), bits
+                check = FILE_BY_BIT.get(new)            # one at a time; more is a save being loaded
+                if check in left and check not in self._notes_said and check not in self.wrong_door.masked():
+                    self._notes_said.add(check)
+                    self._note_ctl.add(*left[check])
+            if self._note_ctl.waiting and not self._box_coming():
+                if self._note_ctl.tick(self._ensure_hook()):
+                    log.info("The game's message box: what the note held.")
+                return True
+            return bool(left)
+        except Exception:
+            log.debug("Quick note failed", exc_info=True)
+            return False
+
+    def _map_text_off(self):
+        """Another game's save: the map message gets its own words back."""
+        box = self._note_ctl
+        if box is not None and box.conn is self.conn and box.map_said is not None:
+            try:
+                box.map_text(None)
+            except Exception:
+                log.debug("Map message failed", exc_info=True)
+        self._map_shown = None
+
+    def _map_text_tick(self, box):
+        """The map checks of Jill's room: name them in the game's own "You got the map" message. Until she leaves,
+        not until the check is done - the message comes a moment after it."""
+        from .note_box import text
+        here = next(((c, v) for c, v in (getattr(self, "map_holds", None) or {}).items()
+                     if MAP_ROOMS.get(c) == self.current_room), None)
+        try:
+            ok = box.map_text(text(*here[1]) if here and not self.horde_active() else None)
+            self._map_shown = here[0] if ok else None
+        except Exception:
+            self._map_shown = None
+            log.debug("Map message failed", exc_info=True)
+
+    def _note_tick(self):
+        from .note_box import NoteBox
+        box = self._note_ctl
+        if box is None or box.conn is not self.conn:
+            box = self._note_ctl = NoteBox(self.conn)
+        for name, mine in getattr(self, "_note_wait", None) or ():
+            box.add(name, mine)
+        self._note_wait = []
+        self._map_text_tick(box)
+        if not self.horde_active():
+            self._note_ready = time.monotonic()
+        try:
+            end = box.watch(self.autosaver)
+            if end:
+                log.info("The game's message box: %s.", "closed" if end == "closed" else "closed, Jill was still held - let go")
+        except Exception:
+            box.watching = False
+            log.debug("Note message watch failed", exc_info=True)
+        if not box.waiting or self.unarm or self.horde_active() or self._box_coming():
+            return
+        try:
+            if box.tick(self._ensure_hook()):
+                log.info("The game's message box: what the note held.")
+        except Exception:
+            box.waiting.clear()
+            log.debug("Note message failed", exc_info=True)
+
+    def _ability_lock(self, side: str):
+        """The lock of a ladder (its way down) or a place Jill can't leave without the abilities, or of a boss whose
+        soul is missing (Lisa, the Tyrant), or its own open state once she has them. None: not one of those doors,
+        or not in this seed."""
+        needs = [n for n in ABILITY_LOCKS.get(side, ()) if n in self.abilities or n in self.souls]
+        if not needs:
+            return None
+        return (22, ABILITY_LOCK_FLAG) if (self.missing_abilities | self.missing_souls).intersection(needs) else (0, 0)
+
+    def _extras_tick(self, received: List[Incoming], ours: bool):
+        """second_strength_upgrade, first_aid_training, and Blue Herbs that cure Yawn's poison (in every game)."""
+        from .abilities import FastPush
+        from .herbs import Herbs
+        from .manual_reload import ManualReload
+        extras = self.extras if ours else ()
+        upgrades = sum(1 for i in received if i.label.split(" from ")[0] == STRENGTH)
+        fast = SECOND_STRENGTH in extras and upgrades > int(STRENGTH in self.abilities)
+        try:
+            push = self._hook("Pushing speed", FastPush, True)
+            if push is not None:
+                push.set(fast)
+            herbs = self._hook("Herbs", Herbs, True)
+            if herbs is not None:
+                herbs.set_mix(FIRST_AID not in extras or FIRST_AID in self._names(received))
+            reload = self._hook("Manual reload", ManualReload, True)
+            if reload is not None:
+                reload.set(ours and self.manual_reload)
+        except Exception:
+            log.debug("Extras tick failed", exc_info=True)
+
+    def _abilities_tick(self, received: List[Incoming], room, ours: bool = True):
+        """strength_upgrade / climbing_gear (client/abilities.py). ours=False: another game's save, where
+        Jill can do everything. So can she in the rooms with no way back (ABILITY_FREE_ROOMS)."""
+        from .abilities import CLIMB_ROOMS, PUSH_ROOMS, Abilities
+        hook = self._hook("Abilities", Abilities, ours and bool(self.abilities))
+        names = self._names(received)
+        self.missing_abilities = frozenset(n for n in self.abilities if n not in names) if ours else frozenset()
+        self._extras_tick(received if ours else [], ours)
+        if hook is None:
+            return
+        free = room in ABILITY_FREE_ROOMS
+        try:
+            hook.set(free or STRENGTH not in self.missing_abilities, free or CLIMB not in self.missing_abilities)
+        except Exception:
+            log.debug("Abilities tick failed", exc_info=True)
+        for name, rooms, what in ((STRENGTH, PUSH_ROOMS, "push things"), (CLIMB, CLIMB_ROOMS, "climb")):
+            if name in self.missing_abilities and room in rooms and (name, room) not in self._ability_told:
+                self._ability_told.add((name, room))
+                self.notices.append(f"You need the {name} to {what} here.")
+        if room in (0x309, 0x31A) and self.missing_abilities and ("way down", room) not in self._ability_told:
+            self._ability_told.add(("way down", room))
+            self.notices.append(f"You need the {' and the '.join(sorted(self.missing_abilities))} to go further here.")
+
+    def _codes_tick(self, inv: int, ours: bool = True):
+        """laboratory_codes: this seed's codes, and their answers in the files while the menu is open."""
+        from .lab_codes import VANILLA, LabCodes
+        codes = self._hook("Laboratory codes", LabCodes, ours and bool(self.lab_codes))
+        if codes is None:
+            return
+        want = self.lab_codes if ours and self.lab_codes else VANILLA
+        try:
+            codes.set_codes(want)
+        except Exception as exc:
+            if getattr(self, "_codes_warned", None) is not self.conn:
+                self._codes_warned = self.conn
+                log.warning("Laboratory codes couldn't be set: %s", exc)
+            return
+        try:
+            if want is not VANILLA and self._menu_open(inv):
+                codes.write_texts(want)
+        except Exception:
+            log.debug("Laboratory code texts failed", exc_info=True)
+
+    LICENSED = frozenset({3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15})      # every gun (not the knives, 1 / 2 / 66)
+
+    def _license_tick(self, inv: int, received: List[Incoming], room):
+        """gun_license: until it is received the inventory's Equip command refuses guns (client/license.py);
+        one already in her hands goes away like the menu does it (_drop_held_weapon).
+        The Heliport's Rocket Launcher ends the game, so it always works there."""
+        no = self.gun_license and GUN_LICENSE not in self._names(received)
+        no = no and not self.horde_active() and room != 0x303
+        from .license import License
+        hook = self._hook("Gun License", License, no)
+        try:
+            tried = hook is not None and hook.set(self.LICENSED if no else ())
+        except Exception:
+            tried = False
+            log.debug("Gun License tick failed", exc_info=True)
+        if tried and time.time() > getattr(self, "_license_told", 0.0):
+            self._license_told = time.time() + 20
+            self.notices.append("You need the Gun License to use guns.")
+        if not no:
+            return
+        # one that got there another way (an older save, the random start)
+        slots = self._slots(inv)
+        eq = inv + EQUIPPED_SLOT_OFFSET
+        eid, _qty = SLOT.unpack(self.conn.read_bytes(eq, SLOT.size))
+        if eid in self.LICENSED:
+            self.conn.write_bytes(eq, SLOT.pack(*EMPTY))
+            log.info("No Gun License yet: item %d unequipped.", eid)
+            if time.time() > getattr(self, "_license_told", 0.0):
+                self._license_told = time.time() + 20
+                self.notices.append("You need the Gun License to use guns.")
+            eid = 0
+        if eid == 0:
+            self._drop_held_weapon(inv, [(0, 0) if i in self.LICENSED else (i, q) for i, q in slots])
+
+    def _spider_push_tick(self):
+        """TessarionAM 2026-12-22 18:42: "Spiders take entire corridors and we need to turn off their
+        collision with Jill so she can run past". Every spider (uEm20), its own room's or the
+        randomiser's: the same two switches as the stalker's (stalker.PUSH_FLAGS / PUSH_SIZE). They
+        still bite and can still be shot. The Black Tiger is left as it is in its own room."""
+        now = time.time()
+        if self.current_room is None or now < getattr(self, "_spider_at", 0.0):
+            return
+        self._spider_at = now + 0.4
+        try:
+            from .stalker import PUSH_FLAGS, PUSH_SIZE
+            for _line, obj, name, state in self.game_units():
+                if name != "uEm20" or state in (3, 4):
+                    continue
+                pf = struct.unpack("<I", self.conn.read_bytes(obj + PUSH_FLAGS, 4))[0]
+                size = struct.unpack("<f", self.conn.read_bytes(obj + PUSH_SIZE, 4))[0]
+                sized = 1.0 <= size < 1000.0                     # 0 already, or not a size at all
+                if not (pf & 0x08 or sized) or not self.still_there(obj, name):
+                    continue
+                if pf & 0x08:
+                    self.conn.write_bytes(obj + PUSH_FLAGS, struct.pack("<I", pf & ~0x08))
+                if sized:
+                    self.conn.write_bytes(obj + PUSH_SIZE, struct.pack("<f", 0.0))
+                    log.log(logging.DEBUG if getattr(self, "_spider_said", None) == self.current_room else logging.INFO,
+                            "Spider at %#x: Jill can walk through it (push size was %.0f).", obj, size)
+                    self._spider_said = self.current_room
+        except Exception:
+            log.debug("Spider push switch failed", exc_info=True)
+
+    def inventory_rect(self):
+        """The game's place on the screen while its inventory is open and it has the focus, else None."""
+        try:
+            inv = self._ptr(self.inv_ptr)
+            if not inv or self.current_room is None:
+                return None
+            # The status screen itself, by its mode. (+0x34 of the inventory, used until 2026-12-22 20:44, is
+            # also on while a door opens, so the strips showed there.)
+            from .enemy_rando import rebase
+            screen = self._u32(rebase(self.conn, STATUS_SCREENS))
+            screen = screen and self._u32(screen + 0x40)
+            mode, step = struct.unpack("<II", self.conn.read_bytes(screen + 0x60A0, 8)) if screen else (0, 0)
+            if mode not in STATUS_INVENTORY or step not in STATUS_STEPS:
+                return None                     # gone with the first frame of the fade (TessarionAM 2026-12-24)
+            from .window_mode import game_rect
+            pid = getattr(self.conn, "pid", 0)
+            return game_rect(pid) if game_has_focus(pid) else None
+        except Exception:
+            return None
+
+    def _jill_busy(self) -> bool:
+        """Jill can't act: a scene, a message or a menu. The game's state word (inventory struct = game
+        state, +0x2C): 0x20 = she's under control, 0x20000 = a scene is running, 0x1000 = a menu or
+        message; +0x30 = the running scene. TessarionAM's probe, 2026-12-22 18:41:12-18:42:18 (the
+        Tiger Statue's gem, the Researcher's Bedroom wardrobe)."""
+        try:
+            word, scene = struct.unpack("<II", self.conn.read_bytes(self._ptr(self.inv_ptr) + MENU_FLAGS, 8))
+        except Exception:
+            return False
+        return bool(word & 0x21000 or scene or not word & 0x20)
+
+    def _documents_tick(self, flags: int, received: List[Incoming], ours: bool = True):
+        """Maps and files are items (2026-12-22, client/documents.py). ours=False: the save belongs to
+        another game - its maps and files work as the game has them."""
+        docs = getattr(self, "documents_ctl", None)
+        if docs is None or docs.conn is not self.conn:
+            self.documents_ctl = None
+            if not ours or not self.documents or getattr(self, "_documents_failed", None) is self.conn:
+                return
+            from .documents import Documents
+            docs = Documents(self.conn)
+            try:
+                docs.install()
+            except Exception as exc:
+                self._documents_failed = self.conn
+                log.warning("Maps and files work as in the normal game: %s", exc)
+                return
+            self.documents_ctl = docs
+        try:
+            if ours:
+                docs.update(flags, self.documents, [i.label.split(" from ")[0] for i in received
+                                                    if is_document(i.game_id)])
+            else:
+                docs.update(flags, set(), [])
+        except Exception:
+            log.debug("Maps and files tick failed", exc_info=True)
+
+    def _boss_push_tick(self, rando):
+        """Bosses the randomiser ADDED to a room can't block Jill (TessarionAM 2026-12-22: "their
+        clipping turned off similar to the stalker enemy so they cant block paths"): the same switch
+        as the stalker's - bit 0x08 of +0xFF4 off, so the game's character push skips them
+        (stalker.PUSH_FLAGS). Only in rooms where the randomiser put a boss (never a boss's own room)."""
+        from .enemy_rando import BOSS_CLASSES
+        room = self.current_room
+        now = time.time()
+        if room is None or now < getattr(self, "_boss_push_at", 0.0):
+            return
+        self._boss_push_at = now + 0.5
+        picks = rando._all_slots().get(room) if room != rando.held_room else None
+        if not picks or not any(x in BOSS_CLASSES for row in picks.values() for x in row):
+            return
+        try:
+            from .stalker import PUSH_FLAGS
+            names = set(BOSS_CLASSES.values())
+            for _line, obj, name, state in self.game_units():
+                if name not in names or state in (3, 4):
+                    continue
+                flags = struct.unpack("<I", self.conn.read_bytes(obj + PUSH_FLAGS, 4))[0]
+                if flags & 0x08 and self.still_there(obj, name):
+                    self.conn.write_bytes(obj + PUSH_FLAGS, struct.pack("<I", flags & ~0x08))
+                    log.debug("Added boss %s at %#x: no push (it can't block the way).", name, obj)
+        except Exception:
+            log.debug("Boss push switch failed", exc_info=True)
+
+    def _enemy_sounds_tick(self, rando, stalker_here: bool):
+        """Every enemy its own sounds (2026-12-22, client/enemy_sounds.py), in randomised rooms."""
+        snd = getattr(self, "enemy_sounds", None)
+        if snd is None or snd.conn is not self.conn:
+            self.enemy_sounds = None
+            if getattr(self, "_enemy_sounds_failed", None) is self.conn:
+                return
+            from .enemy_sounds import EnemySounds
+            snd = EnemySounds(self.conn)
+            try:
+                snd.install()
+            except Exception as exc:
+                self._enemy_sounds_failed = self.conn
+                log.warning("Enemy sounds could not start: %s", exc)
+                return
+            self.enemy_sounds = snd
+        room = self.current_room
+        types = None
+        if room is not None and room != rando.held_room:
+            picks = rando._all_slots().get(room)
+            if picks:
+                from .enemy_rooms import ROOM_TYPES
+                types = set(ROOM_TYPES.get(room, ())) | {x for row in picks.values()
+                                                         for x in (row if isinstance(row, list) else [row])}
+        try:
+            snd.tick(room, self.room_since, time.time(), self._ensure_hook(), types, stalker_here)
+        except Exception:
+            log.warning("Enemy sounds tick failed", exc_info=True)
+
+    def _stalker_ctl(self):
+        """Stalker test build (2026-12-17), see client/stalker.py. Made on first use."""
+        if not self.conn or not self.flags_ptr:
+            return None
+        ctl = getattr(self, "stalker_ctl", None)
+        if ctl is None or ctl.conn is not self.conn:
+            from .enemy_watch import EnemyWatch
+            from .stalker import StalkerControl
+            watch = EnemyWatch(self.conn, self.flags_ptr)
+            ctl = StalkerControl(self.conn, self.flags_ptr, self._ensure_hook, watch.class_of,
+                                 self._jill_position)
+            ctl.jill_room = self.current_room          # loaded before any change: no stalker model
+            if self.current_room is not None:
+                ctl.loaded[self.current_room] = []
+            self.stalker_ctl = ctl
+        return ctl
+
+    def stalker_info(self):
+        """For the Key Map: (game room number, name, down) while the stalker is on, else None."""
+        ctl = getattr(self, "stalker_ctl", None)
+        if ctl is None or not ctl.kind or ctl.room is None:
+            return None
+        name = {"lisa": "Lisa Trevor", "tyrant": "Tyrant"}.get(ctl.kind, ctl.kind)
+        return ctl.room, name, ctl.down_until > ctl._now(), ctl.map_position()
+
+    def stalker_command(self, action: str, arg: str = "", extra: str = "") -> str:
+        from .stalker import StalkerError
+        ctl = self._stalker_ctl()
+        if ctl is None:
+            return "Start the game first."
+        try:
+            if action == "modeltest":
+                arg = arg or "lisa"
+                if arg not in ("lisa", "tyrant", "both", "off"):
+                    return "Use /modeltest lisa, /modeltest tyrant, /modeltest both or /modeltest off."
+                return ctl.model_test(arg)
+            if action == "spawntest":
+                return ctl.spawn_test(int(arg or "19", 0), force=extra == "force")
+            if action == "on":
+                self.stalker_off_by_hand = False
+                return ctl.start(arg or "lisa")
+            if action == "off":
+                self.stalker_off_by_hand = True
+                return ctl.stop()
+            if action == "next":
+                return ctl.advance()
+            if action == "col":
+                return ctl.set_collision(arg or "normal")
+            return ctl.status()
+        except (StalkerError, AutosaveError, ProcessError, ValueError) as exc:
+            return f"Stalker: {exc}"
 
     def _flag_watch_tick(self):
         if not getattr(self, "flag_watch", False):
@@ -1693,7 +3364,8 @@ class GameBridge:
                              and now - self.last_load_time > 10)
             self.as_room, self.as_since = room, now
         if (self.as_armed and room in SAVE_ROOMS and present and now - self.as_since >= 2.0
-                and saver.game_idle() and self.cur_inv and not self._menu_open(self.cur_inv)):
+                and saver.game_idle() and self.cur_inv and not self._menu_open(self.cur_inv)
+                and not self._scene_playing()):
             if self._escape_running():
                 # 2026-12-16 audit: no autosave once the Tyrant is down. The lab is on its
                 # self-destruct countdown; a save made then could load into a countdown Jill
@@ -1777,8 +3449,8 @@ class GameBridge:
             self.autoloader.disarm("turned off with /autoload off")
         return self.autoload_status()
 
-    def _arm_autoload(self):
-        if not self.autoload or self.autosave_slot is None:
+    def _arm_autoload(self, force: bool = False):
+        if (not self.autoload and not force) or self.autosave_slot is None:
             return
         if not self.state.autosave_made:
             log.info("Autoload: no autosave made in this seed yet - load your save yourself.")
@@ -1815,6 +3487,9 @@ class GameBridge:
         inv = self.cur_inv
         if not inv or self.conn is None:
             return "The game isn't running."
+        # Main Hall defence (TessarionAM 2026-12-18 17:31): the box is the shop, in a fixed order
+        if self.horde_active():
+            return "The item box is the shop right now."
         if self.state.pending is not None or self.as_deadline is not None:
             return "Busy (delivering or saving) - try again in a moment."
         menu = struct.unpack("<ii", self.conn.read_bytes(inv + MENU_FLAGS, 4) + self.conn.read_bytes(inv + MENU_SCREEN, 4))
@@ -1934,11 +3609,17 @@ class GameBridge:
         menu = struct.unpack("<ii", self.conn.read_bytes(inv + MENU_FLAGS, 4) + self.conn.read_bytes(inv + MENU_SCREEN, 4))
         if menu[0] & 0x1000 or menu[1] != 0:
             return "Close the menu first."
+        try:
+            if self._note_ctl is not None and self._note_ctl.conn is self.conn and self._note_ctl.busy():
+                return "Close the message first."          # over it, Jill stays frozen (note_box.py)
+        except Exception:
+            log.debug("Message check failed", exc_info=True)
         saver = self._ensure_hook()
         if saver is None:
             return "The game-thread routine isn't ready - see the client log."
         if self.box_auto_sort:
             self.sort_box("opening the box anywhere")      # sorted before it opens
+        self._box_sound(True)
         try:
             saver.open_item_box()
         except (AutosaveError, ProcessError) as exc:
@@ -1947,6 +3628,54 @@ class GameBridge:
         self.box_open_deadline = time.time() + 2
         log.info("Item box requested in room %s.", f"{self.current_room:#05x}" if self.current_room is not None else "?")
         return "Opening the item box..."
+
+    def _scene_saves_tick(self):
+        """Saves made during a scene load normally (client/scene_saves.py); in place before a save is loaded."""
+        if getattr(self, "_scene_saves", None) is not self.conn:
+            try:
+                from .scene_saves import install
+                install(self.conn)
+                self._scene_saves = self.conn
+            except Exception:
+                log.debug("Scene saves: not yet", exc_info=True)
+
+    def _scene_playing(self) -> bool:
+        from .scene_saves import SCENE, STATE
+        return bool(struct.unpack("<I", self.conn.read_bytes(self.cur_inv + STATE, 4))[0] & SCENE)
+
+    def _box_coming(self) -> bool:
+        """The item box was asked for, or is open: no message on top of it (note_box.py)."""
+        return self.box_open_deadline is not None or self.box_opened
+
+    def _box_sound(self, opening: bool):
+        """The lid (client/box_sound.py): the box opened by the client has no lid of its own to sound. Only in a room with
+        an item box (TessarionAM 2026-12-25 00:39: "I preferred it without the item box opening and closing sound (only
+        when using item box anywhere) When in a box room I still want that sound to play"). Moving items sounds anywhere."""
+        from .box_sound import CLOSE, OPEN, BoxSound
+        try:
+            hook = self._hook("Item box sounds", BoxSound, True)
+            if hook is None:
+                return
+            if opening:
+                hook.use(True)
+            self.box_sound_until = None if opening else time.time() + 1.5
+            if self.current_room in BOX_ROOM_NUMBERS:
+                self.play_game_sound(1, OPEN if opening else CLOSE)
+        except Exception:
+            log.debug("Item box sound failed", exc_info=True)
+
+    def _box_sound_tick(self, inv: int):
+        """The box was opened by the client: once it is shut again the lid sounds, then the room has its sounds back."""
+        from .box_sound import BoxSound
+        hook = self._hook("Item box sounds", BoxSound, bool(self.box_anywhere))
+        if hook is None:
+            return
+        if self.box_opened and self.box_open_deadline is None and not self._menu_open(inv):
+            self.box_opened = False
+            self._box_sound(False)
+        elif self.box_sound_until is not None and time.time() > self.box_sound_until:
+            self.box_sound_until = None
+            hook.use(False)
 
     def _box_open_poll(self):
         """Follow an item box request: done, or withdrawn if the game didn't take it within 2 s
@@ -1958,10 +3687,12 @@ class GameBridge:
             if state == 2:
                 self.autosaver.clear_item_box_done()
                 self.box_open_deadline = None
+                self.box_opened = True
                 log.info("Item box opened.")
             elif time.time() > self.box_open_deadline:
                 self.autosaver.cancel_item_box()
                 self.box_open_deadline = None
+                self.box_sound_until = time.time()
                 self.notices.append("The item box can't open right now.")
         except (AutosaveError, ProcessError) as exc:
             self.box_open_deadline = None
@@ -2030,6 +3761,14 @@ class GameBridge:
             self.wrong_door_restart_checked = True
             self._save_wrong_door()
             log.info("Wrong Door Trap from %s: armed.", sender)
+            return True
+        if item.trap == CRIMSON_TRAP:
+            if (not self._jill_present() or self.current_room is None or self.horde_active()
+                    or self.wrong_door.active):
+                return False
+            if not self.crimson().start(self.current_room):
+                return False                          # still making the last ones / model not loaded: later
+            self.notices.append(f"Crimson Head Trap! {sender} woke the dead.")
             return True
         if item.trap in FUN_TRAPS:
             # pranks: only while Jill is really in the game (not the title screen)
@@ -2104,17 +3843,16 @@ class GameBridge:
             self.timed_notices.append((now + 3.0, f"...Just kidding! ({fake} was a fake item sent by {sender})",
                                        "info"))
             self.fun_done.append((now + 3.0, name))
-        elif name == "Self-Destruct Trap":
-            self.notices.append(("Self-Destruct Sequence Activated! Run to a safe room to survive!", "info"))
-            self.timed_notices.append((now + 6.0, f"...Just kidding! (Self-Destruct Trap from {sender})", "info"))
-            self.fun_done.append((now + 6.0, name))
         elif name == "Fake Death Link Trap":
+            if self.alone:                              # nobody else could have died (an older seed)
+                self.fun_done.append((now, name))
+                return
             what = "dies." if self.death_link_kill else "loses a health state."
             self.notices.append(("Death Link! Jill " + what, "info"))
             self.timed_notices.append((now + 3.0, f"...Just kidding! (Fake Death Link from {sender})", "info"))
             self.fun_done.append((now + 3.0, name))
         else:
-            self.fun_requests.append((name, sender))       # crash box, screen, shake: client side
+            self.fun_requests.append((name, sender))       # crash box, screen: client side
 
     def play_game_sound(self, bank: int, sound_id: int) -> bool:
         """Queue one of the game's own sound effects (sSound 0x4E0C40, via the game-thread routine).
@@ -2246,30 +3984,45 @@ class GameBridge:
         now = time.time()
         if self.last_bits is not None:
             turned_on = sum(1 for n, on in bits.items() if on and not self.last_bits[n])
-            if turned_on >= LOAD_BURST:
+            turned_off = sum(1 for n, on in bits.items() if self.last_bits[n] and not on)
+            if turned_on >= LOAD_BURST or turned_off >= LOAD_BURST:
                 # several pickups at once = a save was loaded, not a pickup. Taking "vanilla"
                 # items back now would remove items the player legitimately holds (seed test 2:
                 # a reload set the Battery Pack count to 0). Just take the new state as given.
                 log.info("A save was loaded (%d pickup flags changed at once) - not taking anything back.",
                          turned_on)
                 self.pending_removals = []
+                self.maybe_put_back.clear()
                 self.as_armed, self.last_load_time = False, now
                 return
             for name, on in bits.items():
                 was = self.last_bits[name]
                 vanilla = DETECTED_PICKUPS[name][2]
-                if was and not on and player_put_back(self.last_inv, slots, vanilla):
-                    self.put_back.add(name)
-                    log.info("You put the item back (%s). Taking it again will leave it with you.", name)
-                    self.journal.write(event="put_back", location=name)
+                here = _pickup_room_of().get(name) in (None, self.current_room)
+                if was and not on and (player_put_back(self.last_inv, slots, vanilla)
+                                       or (here and self._lost_recently(vanilla, slots, now))):
+                    self._mark_put_back(name)
+                elif was and not on and here:
+                    # nothing seen leaving yet: the item may leave the inventory a moment later
+                    self.maybe_put_back[name] = (now, _count(slots, vanilla))
                 elif on and not was:
                     log.info("Check found: %s", name)
                     self.journal.write(event="check_collected", location=name)
                     if name in self.put_back:
                         self.put_back.discard(name)
+                        if name in self.state.put_back:
+                            self.state.put_back.remove(name)
+                            self.state_file.save(self.state)
+                        log.info("You took your own item back (%s): it stays with you.", name)
                         self.journal.write(event="vanilla_kept", location=name, why="player re-took own item")
                     else:
-                        self.pending_removals.append((name, self.last_inv, self.last_def, now))
+                        self.pending_removals.append((name, *self._before_pickup(vanilla), now))
+        for name, (t0, had) in list(self.maybe_put_back.items()):
+            if now - t0 > PUT_BACK_WINDOW or bits.get(name) or _pickup_room_of().get(name) not in (None, self.current_room):
+                del self.maybe_put_back[name]
+            elif _count(slots, DETECTED_PICKUPS[name][2]) < had:
+                del self.maybe_put_back[name]
+                self._mark_put_back(name)
         still = []
         for name, before, before_def, t0 in self.pending_removals:
             vanilla = DETECTED_PICKUPS[name][2]
@@ -2307,6 +4060,100 @@ class GameBridge:
                 log.warning("Couldn't take back the vanilla item for %s - left it.", name)
                 self.journal.write(event="vanilla_not_removed", location=name, why="slot changed")
         self.pending_removals = still
+
+    def _mark_put_back(self, name: str) -> None:
+        self.put_back.add(name)
+        self.maybe_put_back.pop(name, None)
+        if name not in self.state.put_back:
+            self.state.put_back.append(name)
+            self.state_file.save(self.state)
+        log.info("You put the item back (%s). Taking it again will leave it with you.", name)
+        self.journal.write(event="put_back", location=name)
+
+    def _before_pickup(self, vanilla: int):
+        """The inventory and counts from before a pickup whose flag has just been seen. Normally the end of
+        the last tick; but the item can arrive between that tick's look at the flags and its end, and then
+        it is in there already (2026-12-24 23:29:46: Aqua Ring Exit's Magnum Rounds stayed with Jill).
+        So where the last tick gained this very item and the client delivered nothing, the start of that tick."""
+        if self.last_start and self.last_start[0] == self.state.delivered:
+            _n, slots, counts = self.last_start
+            if vanilla in counts and counts[vanilla] < self.last_def[vanilla]:
+                return self.last_inv, {**self.last_def, vanilla: counts[vanilla]}
+            if plan_removal(slots, self.last_inv, vanilla):
+                return slots, self.last_def
+        return self.last_inv, self.last_def
+
+    def _lost_recently(self, item_id: int, slots, now: float) -> bool:
+        """Jill held more of item_id at some read in the last PUT_BACK_WINDOW seconds than now."""
+        have = _count(slots, item_id)
+        return any(t >= now - PUT_BACK_WINDOW and counts.get(item_id, 0) > have for t, counts in self.inv_hist)
+
+    def _restore_qty(self, iid: int) -> int:
+        """What a received copy comes with: a gun loaded, a key with its uses (2026-12-20: the first
+        restore gave Barry's Magnum 1 round)."""
+        from ..game_data import DELIVERY_QUANTITY
+        return int(self.key_qty.get(iid) or self.guns.get(iid, {}).get("clip") or DELIVERY_QUANTITY.get(iid, 1))
+
+    def _top_up_restored_guns(self, inv: int) -> None:
+        """Once: a gun given back by the first restore build holds 1 round - fill it to how it's
+        received (TessarionAM 2026-12-20: Barry's Magnum had one shot and he never fired). Only a gun
+        still holding exactly 1; keys are left as they are (a use may really have been spent)."""
+        if self.state.restore_topped or not self.state.restored:
+            return
+        self.state.restore_topped = True
+        self.state_file.save(self.state)
+        guns = {name: iid for iid, name in EXCESS_TAKE_BACK.items() if iid in (15, 13)}
+        items = {k.split("|")[1] for k in self.state.restored}
+        for name, iid in guns.items():
+            if name not in items:
+                continue
+            full = self._restore_qty(iid)
+            places = [(inv + hv.ITEM_BOX_OFFSET, hv.ITEM_BOX_SLOTS - 2), (inv + hv.INVENTORY_SLOTS_OFFSET, 8)]
+            for base, n in places:
+                slots = parse_slots(self.conn.read_bytes(base, n * SLOT.size))
+                k = next((i for i, (sid, q) in enumerate(slots) if sid == iid and q == 1), None)
+                if k is not None:
+                    self.conn.write_bytes(base + k * SLOT.size, SLOT.pack(iid, full))
+                    log.info("Filled the given-back %s to %d rounds.", name, full)
+                    break
+
+    def _restore_wrong_takebacks(self, inv: int, received: List[Incoming]) -> None:
+        """Give back what an older client took as an "extra" while it was disconnected: a journal
+        "excess_removed" entry whose count of received copies is below what had really been
+        delivered of that item (2026-12-20: 0 counted, 1 delivered). Once per entry (state)."""
+        if self._restore_checked:
+            return
+        self._restore_checked = True
+        self._top_up_restored_guns(inv)
+        done = set(self.state.restored)
+        names = {v: k for k, v in EXCESS_TAKE_BACK.items()}
+        todo = []
+        for e in self.journal.entries():
+            if e.get("event") != "excess_removed" or e.get("item") not in names:
+                continue
+            key = f"{e.get('time')}|{e.get('item')}|{e.get('where')}"
+            if key in done:
+                continue
+            iid = names[e["item"]]
+            delivered = sum(1 for r in received[:self.state.delivered] if r.game_id == iid and not r.trap)
+            if int(e.get("received", 0)) < delivered:
+                todo.append((key, iid, e["item"]))
+        for key, iid, name in todo:
+            try:
+                hidden = inv + hv.HIDDEN_SLOTS_OFFSET
+                qty = self._restore_qty(iid)
+                if iid in HIDDEN_SLOT_ITEMS and SLOT.unpack(self.conn.read_bytes(hidden, SLOT.size)) == EMPTY:
+                    self.conn.write_bytes(hidden, SLOT.pack(iid, qty))
+                else:
+                    deliver_to_box(self.conn, inv, iid, qty, self.journal, reason="restore wrong take-back")
+            except Exception:
+                log.warning("Couldn't give back the %s yet - will try again next start.", name)
+                continue
+            self.state.restored.append(key)
+            self.state.restore_topped = True       # given back with the right amount already
+            self.state_file.save(self.state)
+            log.info("Gave back the %s that was wrongly taken while the client was disconnected.", name)
+            self.notices.append(f"Your {name} is back in the item box.")
 
     def _excess_weapon_tick(self, inv: int, number: Optional[int], received: List[Incoming]) -> None:
         """Barry's Magnum (and the Assault Shotgun) are in the item pool; their game copies (Barry's
@@ -2430,6 +4277,7 @@ class GameBridge:
         return "done" if struct.unpack("<i", self.conn.read_bytes(addr, 4))[0] == before else "write failed"
 
     def _apply(self, inv, plan, expected) -> bool:
+        self._barry = None                               # ours, not Barry's
         base = inv + hv.INVENTORY_SLOTS_OFFSET
         for index, (iid, qty) in plan:
             addr = base + index * SLOT.size
@@ -2450,6 +4298,9 @@ class GameBridge:
         if self.as_deadline is not None:
             return          # an autosave is copying the game: no item may land halfway through
         item = received[st.delivered]
+        if item.trap in RETIRED_ITEMS:                    # a scrapped trap from an older seed
+            self._finish(item, "scrapped trap - nothing happens")
+            return
         if item.trap:
             if item.index in st.applied_traps:            # e.g. re-sent after loading a save
                 self._finish(item, "(trap already applied earlier)")
@@ -2472,7 +4323,10 @@ class GameBridge:
             st.delivered += 1
             self.state_file.save(st)
             return
-        qty = self.key_qty.get(item.game_id) or delivery_quantity(item.game_id)   # keys: the seed's door count
+        if no_inventory_item(item.game_id):   # maps, files, the license, souls: the ticks act on them
+            self._finish(item, "received, no inventory item")
+            return
+        qty = self.key_qty.get(item.game_id) or self.guns.get(item.game_id, {}).get("clip") or delivery_quantity(item.game_id)   # keys: the seed's door count
         if item.game_id in AMMO_IDS and self.ammo_mode:
             qty = ammo_amount(item.game_id, self.ammo_mode, item.key or str(item.index), self.ammo_custom)   # option ammo_amounts
         if item.game_id == DEFENCE_BUNDLE:
@@ -2561,7 +4415,11 @@ class GameBridge:
         st, now = self.state, time.time()
         if not st.trap_queue or now < getattr(self, "last_trap_at", 0.0) + TRAP_GAP:
             return
-        for entry in st.trap_queue:
+        for entry in list(st.trap_queue):
+            if entry["trap"] in RETIRED_ITEMS:            # queued before it was scrapped
+                st.trap_queue.remove(entry)
+                self.state_file.save(st)
+                continue
             if entry["trap"] == "Poison Trap" and not self._blue_herb_available():
                 continue                              # waits until a Blue Herb is held or in logic
             if entry["trap"] in ROOM_TRAPS:
@@ -2681,6 +4539,71 @@ class GameBridge:
 
 AMMO_NAMES = {16: "Grenade Shells", 17: "Handgun Magazine", 18: "Shotgun Shells", 19: "Acid Shells",
               20: "Incendiary Shells", 25: "Magnum Rounds"}
+
+
+class RocketGoalWatcher:
+    """Goal "complete_game" (TessarionAM 2026-12-20 12:24): "It should only send the release and
+    mark as complete on signal rockets use on the helipad."
+
+    Done when, in the Heliport (0x303), the Signal Rockets were held (inventory or box) and then
+    are gone from both, while other items are still there, for CONFIRM seconds without leaving the
+    room. The old check (Main Hall with an empty inventory soon after the Heliport) fired when he
+    died in the Main Hall defence 9 minutes after visiting the Heliport and released his items.
+    "Other items still there" keeps a death / title screen (everything empties) from counting.
+    """
+    HELIPORT, CONFIRM = 0x303, 1.0
+
+    def __init__(self):
+        self.had_rockets = False
+        self.gone_since: Optional[float] = None
+
+    def update(self, room: Optional[int], state, now: float) -> bool:
+        """state: None if unknown, else (rockets held, any other item held)."""
+        if room != self.HELIPORT or state is None:
+            self.had_rockets, self.gone_since = False, None
+            return False
+        rockets, others = state
+        if rockets:
+            self.had_rockets, self.gone_since = True, None
+            return False
+        if not self.had_rockets or not others:
+            self.gone_since = None
+            return False
+        if self.gone_since is None:
+            self.gone_since = now
+        return now - self.gone_since >= self.CONFIRM
+
+
+class ResultGoalWatcher:
+    """Goal "complete_game" from 2026-12-22 (TessarionAM: "if the player saves Barry and has to fight
+    Helipad Tyrant after 'completing' the seed it feels strange", and the rockets are "fine since it
+    ensures seeds cant break"). Done at the first of:
+      * the game's results screen, the uBhdGUI_Result object, up for SEEN seconds;
+      * after the rockets: the game back at an empty Main Hall (EndingWatcher - what the 2026-11-10
+        full run showed after the ending);
+      * FALLBACK seconds after the rockets, whatever was or wasn't seen: a finished seed always counts.
+    Holding the rockets again (a save from before them was loaded) starts over."""
+    SEEN, FALLBACK = 0.5, 600.0
+
+    def __init__(self):
+        self.seen_since: Optional[float] = None
+        self.rockets_at: Optional[float] = None
+
+    def rockets_used(self, now: float):
+        if self.rockets_at is None:
+            self.rockets_at = now
+
+    def rockets_held(self):
+        self.rockets_at = None
+
+    def update(self, result: Optional[bool], now: float, ended: bool = False) -> bool:
+        if not result:
+            self.seen_since = None
+        elif self.seen_since is None:
+            self.seen_since = now
+        if self.seen_since is not None and now - self.seen_since >= self.SEEN:
+            return True
+        return self.rockets_at is not None and (ended or now - self.rockets_at >= self.FALLBACK)
 
 
 class EndingWatcher:

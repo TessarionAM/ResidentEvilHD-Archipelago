@@ -10,7 +10,7 @@ item. tests/test_logic.py checks this matches the generator's own logic.
 from collections import Counter
 from typing import Iterable, List, Optional, Set, Tuple
 
-from .data import (requirement_met, DIRECT_ITEMS, box_rooms_of, DOORS, EITHER_ROOM, EVENT_NAMES, EVENT_SPOT_CHECK, EVENTS,
+from .data import (requirement_met, RETIRED_CHECKS, DIRECT_ITEMS, box_rooms_of, DOORS, EITHER_ROOM, EVENT_NAMES, EVENT_SPOT_CHECK, EVENTS,
                    EXTRA_CHECKS, PICKUPS, START)
 
 
@@ -41,6 +41,13 @@ def reachable_rooms(have: Counter, box: bool, box_gate: bool) -> Set[str]:
     return rooms
 
 
+# The live game's own state of the spot pickups (EVENT_SPOT_CHECK), set by the client each tick:
+# after loading an older save the check can be sent while the item still lies at its spot, so the
+# event (Barry's East Wing Storeroom items) hasn't happened in that save (TessarionAM 2026-12-18:
+# the tracker showed Barry's items, but they weren't there). Empty = go by the server's checks.
+SPOT_TAKEN: dict = {}
+
+
 def closure(received: Iterable[str], active: Set[str], box_gate: bool = True, checked: Optional[Set[str]] = None):
     """(items you have incl. events and vanilla pickups on the way, rooms you can reach, box reached).
     With `checked` (the live tracker): a "spot" event (EVENT_SPOT_CHECK) whose pickup is a check
@@ -56,12 +63,14 @@ def closure(received: Iterable[str], active: Set[str], box_gate: bool = True, ch
         grew = False
         for room, name, req in EVENTS:
             spot = EVENT_SPOT_CHECK.get(name)
-            if checked is not None and spot in active and spot not in checked:
+            if checked is not None and spot in active and not SPOT_TAKEN.get(spot, spot in checked):
                 continue
             if have[name] <= 0 and room in rooms and _ok(tuple(req), have, new_box, box_gate):
                 have[name] += 1
                 grew = True
         for room, name, item, req in PICKUPS:
+            if name in RETIRED_CHECKS and name not in active:      # gone from the game: nothing to pick up on the way
+                continue
             if name not in active and name not in taken and room in rooms and _ok(tuple(req), have, new_box, box_gate):
                 taken.add(name)
                 have[item] += 1

@@ -19,15 +19,18 @@ Pure Python (no Archipelago imports), so the client can use it too.
 from collections import Counter
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from .data import requirement_met, DIRECT_ITEMS, box_rooms_of, DOORS, EVENT_NAMES, EVENTS, FINAL_REQUIRES, FINAL_ROOM, \
-    GOAL_ROOM, MISSABLE, MISSABLE_POOL_ITEMS, PICKUPS, START
+from .data import ABILITY_LOCK_FLAG, requirement_met, DIRECT_ITEMS, box_rooms_of, DOORS, EVENT_NAMES, EVENTS, FINAL_REQUIRES, FINAL_ROOM, \
+    GOAL_ROOM, MISSABLE, MISSABLE_POOL_ITEMS, NO_PROGRESSION, PICKUPS, POOL_SWAP, START
 from .door_table import DOOR_TABLE, KEY_ITEMS, ONE_SIDED_LOCKED, ONE_SIDED_OPENER
 from .game_data import ROOM_NUMBERS
 
 DISABLED, MANSION_ONLY, REGIONAL, FULL = 0, 1, 2, 3
 MODE_NAMES = {DISABLED: "disabled", MANSION_ONLY: "mansion_only", REGIONAL: "regional", FULL: "full"}
 LOCKPICK = 1
-AREA_KEYS = {"Mansion": [3, 4, 5, 6], "Residence": [7, 8, 20, 13], "Laboratory": [9]}
+# 11 = Closet Key (TessarionAM 2026-12-20: "the closet Key can be added to the door lock keys as a
+# mansion region key")
+# 12 = Royal Insignia Key (TessarionAM 2026-12-22), its door (10a-119) is shuffled too
+AREA_KEYS = {"Mansion": [3, 4, 5, 6, 11, 12], "Residence": [7, 8, 20, 13], "Laboratory": [9]}
 ALL_KEYS = [k for ks in AREA_KEYS.values() for k in ks]
 KEY_NAMES = {t: KEY_ITEMS[t] for t in ALL_KEYS + [LOCKPICK]}
 # share of locked doors that become one-sided / lock-pick doors (the vanilla mix: 5 and 4 of 30)
@@ -74,7 +77,21 @@ def _vanilla_one_sided(d: dict) -> bool:
 # shotgun starts the ceiling-trap scene, which locks these doors until Barry comes. A randomised
 # lock already opened (Lock Pick, flag 250) replaced the game's and Jill walked out into the
 # Living Room and was locked in there.
-NEVER_LOCK = frozenset({"40d-410", "109-115", "115-116"})
+# Control Room <-> Aqua Ring Storage (TessarionAM's seed, 2026-12-18 14:45): after draining the
+# Aqua Ring from the Control Room the way back up is cut, so the Storage door is the way out (then
+# the Exit door above). The randomiser had given it a 001 Key lock (flag 245) - trapped again.
+# Roofed Passage <-> Garden Shed (11a-11b), the Stone & Metal gate door: his 2026-12-19 seed put a
+# Sword Key lock on it and the gate "never opened" (TessarionAM 2026-12-20 13:20: "stop the Stone and
+# Metal Gate Door from being locked by another key for now").
+# 2026-12-21 (TessarionAM, stuck; again 2026-12-22 22:08): Concrete Passage 1 is reached by the one-way drop
+# from the Secret Passage, so its doors must never carry a lock: "21a-21b" Concrete Passage 1 <-> 2, "21b-21c"
+# Concrete Passage 2 <-> Kitchen. The first fix named "20d-20e" (Pillar Room <-> Attic Entry) by mistake.
+NEVER_LOCK = frozenset({"40d-410", "410-411", "109-115", "115-116", "11a-11b", "21a-21b", "21b-21c"})
+
+# Door sides the client always opens, whatever lock the game or the seed has on them. The drop ends in the
+# Kitchen, and its door to the Tea Room (Sword Key in the normal game) is the way out of the basement. The
+# Tea Room's side keeps its lock. The logic doesn't count on this way being open.
+ALWAYS_OPEN_SIDES = {"21c->103": (0, 0)}
 
 
 def candidate_doors(mode: int) -> List[str]:
@@ -165,7 +182,7 @@ def _random_layout(mode: int, count: int, cands: List[str], rng, origin: str = S
     keyed = [d for d in rest if d not in one]
 
     used_flags = {f for d in DOOR_TABLE.values() for side in d["sides"].values() if side for _k, f in side}
-    free = [f for f in range(254, 0, -1) if f not in used_flags and f != WRONG_DOOR_FLAG]
+    free = [f for f in range(254, 0, -1) if f not in used_flags and f not in (WRONG_DOOR_FLAG, ABILITY_LOCK_FLAG)]
 
     def flag_for(did):
         f = _vanilla_flag(did)
@@ -255,8 +272,8 @@ def _assign_keys(mode: int, doors: List[str], rng) -> Dict[str, int]:
 def key_uses(layout: Dict[str, dict]) -> Dict[str, int]:
     """Item name -> number of doors it opens in this seed (shuffled doors + fixed doors).
     Only keys that the shuffle touches are listed (the rest keep their vanilla quantity)."""
-    if not layout:
-        return {}
+    if not layout or all(e.get("kind") == BOX_PATH for e in layout.values()):
+        return {}          # no lock randomiser: the keys keep their own quantities
     uses = _fixed_uses()
     shuffled = set()
     for did, entry in layout.items():
@@ -275,10 +292,10 @@ def _world_dir(a: str, b: str) -> Tuple[int, int]:
     return ROOM_NUMBERS[a], ROOM_NUMBERS[b]
 
 
-# Doors whose puzzle the randomised lock replaces (the game checks only the new lock): Lab Stairway
-# -> Visual Data Room (TessarionAM's seed, 2026-12-17 11:57: with a Power Key lock there he walked in
-# without the Slide Filter, which only arrived at 12:04). The logic asks for the key alone then.
-LOCK_REPLACES_PUZZLE = frozenset({"503-504"})
+# Doors whose puzzle the randomised lock replaces (the game checks only the new lock). None: the Visual Data
+# Room was listed from 2026-12-17 (he walked in with the key and no Slide Filter), but he had been at the
+# computer in the Operating Room first and knew the password, then and on every later visit (2026-12-24).
+LOCK_REPLACES_PUZZLE: frozenset = frozenset()
 
 
 def effective_doors(layout: Dict[str, dict]) -> List[tuple]:
@@ -290,6 +307,8 @@ def effective_doors(layout: Dict[str, dict]) -> List[tuple]:
     replaced, out = set(), []
     by_link = {}
     for did in layout:
+        if did in NEVER_LOCK:
+            continue        # an older seed's lock on such a door: the client leaves the door as the game has it
         for w in DOOR_TABLE[did]["world"]:
             by_link[(w[0], w[1])] = did
     # 2026-12-15 (TessarionAM's seed, unbeatable): a link the world lists as two one-way entries,
@@ -338,13 +357,20 @@ def unlock_flag_map(layout: Optional[Dict[str, dict]] = None) -> Dict[frozenset,
     return out
 
 
-def apply_to_tracker(layout: Dict[str, dict], shuffle: Optional[dict] = None) -> None:
+def apply_to_tracker(layout: Dict[str, dict], shuffle: Optional[dict] = None, codes: bool = False,
+                     dogs: bool = False) -> None:
     """Make the client's tracker, /inlogic and Key Map use this seed's doors (same functions the
     generator uses: effective_doors, and door_shuffle.connections when doors are shuffled - the
     Key Map keeps drawing the physical doors with their locks). Called once the client has the
     slot data."""
     from . import door_shuffle, logic_tracker, tracker
     doors = effective_doors(layout)
+    if codes:                              # random laboratory codes: the rooms behind them need the files
+        from .data import with_codes
+        doors = with_codes(doors)
+    if dogs:                               # random dog statues: the gate needs the diary
+        from .data import with_dogs
+        doors = with_dogs(doors)
     logic_tracker.DOORS = with_start(door_shuffle.connections(shuffle or {}, doors), logic_tracker.ORIGIN)
     tracker.DOORS = doors
     req: Dict[frozenset, tuple] = {}
@@ -412,6 +438,70 @@ def reachable(doors, have: Counter, box_gate: bool, origin: str = START) -> Tupl
         if not grew and new_box == box:
             return rooms, have, box
         box = new_box
+
+
+# ------------------------------------------------------------------ a way to the item box at the start
+# TessarionAM 2026-12-20: "A path to the box should ALWAYS be available at game start without any
+# items", on every seed, door locks or not - received keys can go to the box (inventory full, or the
+# item box destination), and a key behind the only way to a box strands the player.
+BOX_PATH = "box_path"       # layout kind: a door the seed opens so the start reaches a box
+
+
+def _plain_key_door(did: str) -> bool:
+    """A door whose only barrier is its key lock (no puzzle, not one of the game's one-way doors)."""
+    d = DOOR_TABLE.get(did)
+    return bool(d) and did not in NEVER_LOCK and not _vanilla_one_sided(d) and bool(d["world"])
+
+
+def box_path(layout: Dict[str, dict], origin: str, targets, shuffle=None) -> List[str]:
+    """Door ids to open so that a room in `targets` is reachable from `origin` with no items at all.
+    [] if one already is. Cheapest first: fewest doors, each a plain key / lock pick door whose world
+    link needs nothing else. Raises LayoutError if no such path exists."""
+    import heapq
+    from . import door_shuffle
+    doors = with_start(door_shuffle.connections(shuffle or {}, effective_doors(layout)), origin)
+    start, _have, _box = reachable(doors, Counter(), False, origin)
+    if any(r in start for r in targets):
+        return []
+    by_link = {}
+    for did, d in DOOR_TABLE.items():
+        if _plain_key_door(did):
+            for w in d["world"]:
+                by_link[(w[0], w[1])] = did
+                by_link[(w[1], w[0])] = did
+    keys = set(KEY_ITEMS.values())
+    best = {r: (0, ()) for r in start}
+    heap = [(0, r, ()) for r in sorted(start)]
+    while heap:
+        cost, room, opened = heapq.heappop(heap)
+        if room in targets:
+            return list(opened)
+        if best.get(room, (99,))[0] < cost:
+            continue
+        for a, b, req, one_way in doors:
+            for x, y in ((a, b),) + (() if one_way else ((b, a),)):
+                if x != room:
+                    continue
+                if not req:
+                    step, add = 0, ()
+                elif all(r in keys for r in req) and (x, y) in by_link:
+                    step, add = 1, (by_link[(x, y)],)
+                else:
+                    continue
+                nxt = tuple(dict.fromkeys(opened + add))
+                if y not in best or best[y][0] > cost + step:
+                    best[y] = (cost + step, nxt)
+                    heapq.heappush(heap, (cost + step, y, nxt))
+    raise LayoutError(f"no item box can be reached from {origin} with no items, even opening key doors")
+
+
+def open_box_path(layout: Dict[str, dict], dids: List[str]) -> Dict[str, dict]:
+    """The layout with these doors opened (both sides type 0)."""
+    out = dict(layout or {})
+    for did in dids:
+        a, b = _sides(did)
+        out[did] = {"kind": BOX_PATH, "sides": {a: [0, 0], b: [0, 0]}}
+    return out
 
 
 def check_layout(layout, progression: List[str], locations: List[Tuple[str, str, tuple]],
@@ -492,7 +582,9 @@ def simple_progression() -> Tuple[List[str], List[Tuple[str, str, tuple]]]:
     from .items import item_table
     from BaseClasses import ItemClassification as IC
     # missable checks hold junk, but their real item stays in the pool
-    items = [it for _room, name, it, _req in PICKUPS if item_table[it].kind & IC.progression]
+    items = [POOL_SWAP.get(it, it) for _room, _name, it, _req in PICKUPS]
+    items = [it for it in items if it and item_table[it].kind & IC.progression]
     items += [n for n in MISSABLE_POOL_ITEMS if item_table[n].kind & IC.progression]
-    locs = [(name, room, tuple(req)) for room, name, _it, req in PICKUPS if name not in MISSABLE]
+    locs = [(name, room, tuple(req)) for room, name, _it, req in PICKUPS
+            if name not in MISSABLE and name not in NO_PROGRESSION]
     return items, locs

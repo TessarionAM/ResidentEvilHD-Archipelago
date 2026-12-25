@@ -28,7 +28,7 @@ Resource) and then confirmed in-game by TessarionAM on 2026-11-09. Where unsure 
 OVER-constrain: an extra requirement can only make seeds a little less
 random, never impossible.
 
-NOT MODELLED YET: Hidden Wardrobe (bonus Closet Key), files, Kerosene refills and
+NOT MODELLED YET: files, Kerosene refills and
 event-only rewards (Richard's Radio, Assault Shotgun). Locks outside the Mansion are
 marked GUESS until the door scanner confirms them.
 """
@@ -86,6 +86,7 @@ SWORD = ("Book of Curses",)        # Sword Key is attached to the Book of Curses
 ARMOR = ("Armor Key",)
 ARMOR_SPOT = "Armor Key Spot Used"   # event, see EVENTS
 ELEVATOR_POWER = "Kitchen Elevator Powered"   # event, see EVENTS
+STATUE_PUSHED = "Dining Room Statue Pushed"   # event: the Blue Gemstone statue, pushed from 2F
 HELMET_SPOT = "Helmet Key Spot Used"   # event: the Plant 42 Room Helmet Key pickup (vanilla spot)
 POOL_DRAINED = "Water Pool Drained"          # event: the Square Crank used in the Water Pool
 BATTERY_LIFT = "Falls Area Lift Powered"     # event: the Battery put in the Falls Area lift
@@ -99,11 +100,210 @@ MASKS = ("Mask without eyes", "Mask without a mouth", "Mask without a nose",
 # are what every checker uses (the world's rules, the tracker, the lock randomiser).
 GUN = "A Gun"
 GUNS = ("Handgun", "Shotgun", "Grenade Launcher", "Magnum", "Barry's Magnum", "Assault Shotgun")
+# RANDOM ARSENAL (option, TessarionAM 2026-12-24): only so many guns are in the seed, and the ammo is for those. The
+# Samurai Edge is one of them since it can be reloaded with Handgun Magazines (client/ammo_shown.py); the two Rocket
+# Launchers aren't ("the Infinite Launcher should not be added") and stay out of such a seed. gun -> what it fires.
+SAMURAI = "Samurai Edge"
+ARSENAL = {"Handgun": ("Handgun Magazine",), SAMURAI: ("Handgun Magazine",), "Shotgun": ("Shotgun Shells",),
+           "Assault Shotgun": ("Shotgun Shells",), "Magnum": ("Magnum Rounds",), "Barry's Magnum": (),
+           "Grenade Launcher": ("Grenade Shells", "Acid Shells", "Incendiary Shells")}
+LAUNCHERS = ("Rocket Launcher", "Bonus Rocket Launcher")
+AMMO = tuple(dict.fromkeys(a for kinds in ARSENAL.values() for a in kinds))
+
+
+# The Royal Insignia Key (game item 63 "Emblem Key", key type 12: the Courtyard Study's door). The game
+# makes it from the Broach in the Jewelry Box, opened with the Red Jewel. Since 2026-12-22 the key is
+# the item: it takes the box's place in the pool and the Red Jewel, which opens nothing else, becomes
+# junk. Their two pickups stay checks. Seeds made before that still have the box and the jewel.
+INSIGNIA_KEY = "Royal Insignia Key"
+INSIGNIA_OLD = ("Jewelry Box (Broach)", "Red Jewel")
+POOL_SWAP = {"Jewelry Box (Broach)": INSIGNIA_KEY, "Red Jewel": None}      # None = a junk item
+
+
+# GUN LICENSE and LABORATORY CODES (TessarionAM 2026-12-22 18:42), both options. A seed with the license
+# puts the marker LICENSE_ON among the things "held" (never an item), so every place that evaluates
+# "a gun" knows without another argument: the simulated fills, the client's tracker.
+GUN_LICENSE = "Gun License"
+LICENSE_ON = "*gun license"
+# Where the answers are: the login in the Chief's mail, the doors' password in the memo, the Visual
+# Data Room's keypad in the protocols. What they open, from the game's code (2026-12-24) and every visit to the
+# Laboratory in TessarionAM's logs since 12-17: the computer in the Operating Room opens X-Ray Room A (the login, flag
+# (1, 0x59), read at 0x4C9D57) and the Visual Data Room (the doors' password, (1, 0x58), read at 0x4C7FD8), whatever key
+# the door has as well. The keypad inside the Visual Data Room only holds the Power Key. Everything else is open.
+# (Until then everything past the Lab's box room asked for all three, so the tracker hid most of it.) The login and the
+# password are asked for together: whether the computer wants a word for X-Ray Room A too hasn't been tried.
+CODE_FILES = ("Mail to the Chief of Security", "Crumpled Memo", "Security Protocols")
+# Resident Evil words only (TessarionAM 2026-12-25 00:59: "characters from the games, Locations, Gun names, Organisations,
+# Enemy Types/ Bosses"). The computer's boxes hold 8 letters and its keyboard has only A to Z (0x539ECD). Never the
+# game's own answers (JOHN, ADA, CELL, MOLE).
+CODE_NAMES = (                                  # the login's name: characters
+    "JILL", "CHRIS", "CLAIRE", "LEON", "BARRY", "REBECCA", "WESKER", "BRAD", "ENRICO", "KENNETH", "FOREST",
+    "RICHARD", "JOSEPH", "KEVIN", "EDWARD", "BILLY", "SPENCER", "TREVOR", "JESSICA", "LISA", "MARCUS", "BIRKIN",
+    "ANNETTE", "SHERRY", "MARVIN", "IRONS", "KENDO", "HUNK", "CARLOS", "NIKOLAI", "MIKHAIL", "TYRELL", "DARIO",
+    "STEVE", "ALFRED", "ALEXIA", "ASHFORD", "ALYSSA", "CINDY", "ASHLEY", "LUIS", "KRAUSER", "SADDLER", "SALAZAR",
+    "MENDEZ", "SHEVA", "JOSH", "EXCELLA", "IRVING", "HELENA", "JAKE", "PIERS", "SIMMONS", "PARKER", "MOIRA",
+    "NATALIA", "ETHAN", "MIA", "ZOE", "LUCAS", "EVELINE", "ROSE", "MIRANDA", "DONNA", "MOREAU", "GRACE")
+CODE_WORDS = (                                  # its password and the doors' password
+    # places
+    "RACCOON", "ARKLAY", "MANSION", "ROCKFORT", "SHEENA", "KIJUJU", "EDONIA", "DULVEY", "VILLAGE", "NEST",
+    # organisations
+    "UMBRELLA", "STARS", "BSAA", "UBCS", "TRICELL", "RPD", "FBC", "DSO",
+    # guns
+    "SAMURAI", "BERETTA", "MATILDA", "PYTHON", "MAGNUM", "SHOTGUN", "LAUNCHER", "STRIKER", "PUNISHER", "REDNINE",
+    # enemies and bosses
+    "ZOMBIE", "CERBERUS", "HUNTER", "CHIMERA", "CRIMSON", "YAWN", "NEPTUNE", "TYRANT", "NEMESIS", "LICKER", "IVY",
+    "LEECH", "GANADO", "GARRADOR", "VERDUGO", "MAJINI", "UROBOROS", "NDESU", "USTANAK", "LYCAN", "MOLDED",
+    # viruses
+    "TVIRUS", "GVIRUS", "VERONICA", "PLAGA", "VJOLT")
+LAB_COMPUTER = "Laboratory Computer"            # event: Jill can get to it
+KEYPAD = "Keypad Code"                          # "Security Protocols" in a seed with codes, nothing otherwise
+COMPUTER_LINKS = ({"Pass Code Corridor", "X-Ray Room A"}, {"Lab Stairway", "Visual Data Room"})
+CODE_REPLACES = ("Slide Filter", "X-Ray 1", "X-Ray 2")      # they show the normal game's codes
+
+
+# DOG STATUES (option, TessarionAM 2026-12-23): the way the Muddy Path's two dogs must look is new in every seed and
+# written in this file. The Keeper looked after the dogs, his diary is long enough and no other puzzle uses it.
+DOG_FILE = "Keeper's Diary"
+DOG_LINK = ("Muddy Path", "Small Headstone Area")
+DOG_WAYS = ("North", "West", "South", "East")
+
+
+# THE MANSION'S TWO PUZZLES (options, TessarionAM 2026-12-24 20:36: "Build the randomised puzzles for the Armor push trap
+# puzzle, The clock in the dining room. Add the solutions to the files in mansion 1"): the answers are in two files the
+# Mansion has on the first visit. The Botany Book lies in the Small Library, next to the Armor Room.
+KNIGHTS, CLOCK = "Armor Room Answer", "Clock Answer"        # like KEYPAD: the file in a seed with the puzzle, else nothing
+KNIGHTS_FILE, CLOCK_FILE = "Botany Book", "Researcher's Will"
+ANSWER_IN = {KEYPAD: CODE_FILES[2], KNIGHTS: KNIGHTS_FILE, CLOCK: CLOCK_FILE}
+CLOCK_TIMES = (12, 3, 6, 9)
+# These two show their answer themselves (TessarionAM 2026-12-24 21:27): the portrait in the Large Gallery, the picture
+# on Room 003's books. Colours: bracelet, necklace, crown (client/gallery.py); the books from the left (client/books.py).
+GALLERY_COLOURS = (("orange", "green", "white"), ("purple", "red"), ("green", "orange", "white"))
+GALLERY_VANILLA, BOOKS_VANILLA = ("orange", "purple", "green"), (3, 5, 6, 0, 4, 1, 2)
+PUZZLE_HINTS = {"knights": {KNIGHTS_FILE: "Armor Room Hint"}, "clock": {CLOCK_FILE: "Clock Hint"}}
+
+
+# What a file is called when its text is a hint (TessarionAM 2026-12-24: "should also say X Hint")
+CODE_HINTS = {"Mail to the Chief of Security": "Lab Login Hint", "Crumpled Memo": "Lab Password Hint",
+              "Security Protocols": "Visual Data Room Hint"}
+DOG_HINTS = {DOG_FILE: "Dog Statues Hint"}
+
+
+# RANDOM GUN STATS (option, TessarionAM 2026-12-24 21:51: "70%-150% sounds good", "I think a special should be rare chance
+# 15%", "a 'Slug' shotgun that doesnt spread and hit multiple enemies but does a lot more damage"). By game item number.
+# What a gun has decides what is rolled: the Self-Defence Gun and Barry's Magnum take no ammo, the Grenade Launcher has no
+# clip, and Barry's Magnum kills nearly everything with one shot. The order is the one in client/gun_stats.c.
+GUN_BONUSES = ("Extra Pierce", "Spread", "Critical Hits", "Ammo Saver", "Vampire", "Last Round", "Boss Hunter", "Slug")
+GUN_BONUS_CHANCE = 15
+GUN_PERCENT = tuple(range(70, 151, 5))
+_PIERCE, _SPREAD, _CRITICAL, _SAVER, _VAMPIRE, _LAST, _BOSS, _SLUG = GUN_BONUSES
+_ALL = ("damage", "clip", "fire", "reload")
+GUN_STATS = {
+    3: {"name": "Handgun", "clip": 15, "stats": _ALL,
+        "bonuses": (_PIERCE, _SPREAD, _CRITICAL, _SAVER, _VAMPIRE, _LAST, _BOSS)},
+    4: {"name": "Self-Defence Gun", "clip": 1, "stats": ("damage",),
+        "bonuses": (_PIERCE, _SPREAD, _CRITICAL, _SAVER, _VAMPIRE, _BOSS)},
+    # (it and the Magnum go through three enemies as they are, the two shotguns hit three)
+    5: {"name": SAMURAI, "clip": 30, "stats": _ALL, "bonuses": (_SPREAD, _CRITICAL, _SAVER, _VAMPIRE, _LAST, _BOSS)},
+    6: {"name": "Shotgun", "clip": 6, "stats": _ALL, "bonuses": (_SLUG, _CRITICAL, _SAVER, _VAMPIRE, _LAST, _BOSS)},
+    7: {"name": "Grenade Launcher", "clip": 0, "stats": ("damage", "fire"),
+        "bonuses": (_CRITICAL, _SAVER, _VAMPIRE, _BOSS)},
+    11: {"name": "Magnum", "clip": 6, "stats": _ALL, "bonuses": (_SPREAD, _CRITICAL, _SAVER, _VAMPIRE, _LAST, _BOSS)},
+    13: {"name": "Assault Shotgun", "clip": 10, "stats": _ALL,
+         "bonuses": (_SLUG, _CRITICAL, _SAVER, _VAMPIRE, _LAST, _BOSS)},
+    15: {"name": "Barry's Magnum", "clip": 6, "stats": ("clip", "fire"), "bonuses": (_PIERCE, _SPREAD, _SAVER, _VAMPIRE)},
+}
+
+
+def roll_guns(random) -> dict:
+    """random_gun_stats: {item number: {"damage": %, "clip": rounds, "fire": %, "reload": %, "bonus": name}}."""
+    out = {}
+    for item, gun in GUN_STATS.items():
+        out[item] = {stat: random.choice(GUN_PERCENT) for stat in gun["stats"]}
+        if "clip" in out[item]:
+            out[item]["clip"] = max(1, round(gun["clip"] * out[item]["clip"] / 100))
+        if random.randrange(100) < GUN_BONUS_CHANCE:
+            out[item]["bonus"] = random.choice(gun["bonuses"])
+    return out
+
+
+def book_swaps(order) -> int:
+    """The fewest swaps that put Room 003's books right."""
+    left, rounds = set(range(7)), 0
+    while left:
+        n, rounds = min(left), rounds + 1
+        while n in left:
+            left.remove(n)
+            n = order[n]
+    return 7 - rounds
+
+
+def hint_names(codes, dogs, puzzles=()) -> dict:
+    """The files that are hints in this seed -> their names. codes / dogs / puzzles: the slot data's ({} = off)."""
+    out = {**(CODE_HINTS if codes else {}), **(DOG_HINTS if dogs else {})}
+    for name in puzzles or ():
+        out.update(PUZZLE_HINTS.get(name, {}))
+    return out
+
+
+def with_dogs(doors):
+    """The doors of a seed with random dog statues: the gate needs the diary."""
+    return [(a, b, tuple(req) + (DOG_FILE,) if {a, b} == set(DOG_LINK) else req, one) for a, b, req, one in doors]
+
+
+def with_codes(doors):
+    """The doors of a seed with random laboratory codes: (room, room, requirements, one way)."""
+    out = []
+    for a, b, req, one_way in doors:
+        if {a, b} in COMPUTER_LINKS:
+            req = tuple(r for r in req if r not in CODE_REPLACES) + CODE_FILES[:2]
+        out.append((a, b, req, one_way))
+    return out
+
+
+# BOSS SOULS (option): the boss isn't there until its soul is received (client/souls.py). Yawn's is for the Library
+# fight, the one Boss Rush counts - never the Attic, whose scene waits for him with Jill held still.
+BOSS_SOULS = {"Yawn's Soul": "Yawn Defeated", "Black Tiger's Soul": "Black Tiger Defeated",
+              "Crypt Crimson Head's Soul": "Crypt Crimson Head Defeated", "Plant 42's Soul": "Plant 42 Defeated",
+              "Neptune's Soul": "Neptune Defeated", "Lisa Trevor's Soul": "Lisa Trevor Defeated",
+              "Tyrant's Soul": "Tyrant Defeated"}
+# With door_randomisation only these two: the other five hold a way on, and the shuffled doors are laid out without them.
+SOULS_WITH_SHUFFLED_DOORS = ("Yawn's Soul", "Black Tiger's Soul")
+
+
+# STRENGTH UPGRADE and CLIMBING GEAR (options, TessarionAM 2026-12-22 19:16). In the requirement lists they
+# stand under their own name; like the license, a seed that uses one holds the marker "*<name>", and
+# without the marker the requirement counts as met. What needs them: ABILITY_DOORS / ABILITY_CHECKS below.
+STRENGTH, CLIMB = "Strength Upgrade", "Climbing Gear"
+ABILITIES = (STRENGTH, CLIMB)
+# Nothing in the logic needs these (TessarionAM 2026-12-24 23:55): a second Strength Upgrade, the same item, and herbs.
+SECOND_STRENGTH, FIRST_AID = "Second Strength Upgrade", "First Aid Training"
+EXTRAS = (SECOND_STRENGTH, FIRST_AID)
+
+
+def ability_marker(name: str) -> str:
+    return "*" + name
+
+
+def in_use(name: str, have) -> bool:
+    """False for an ability or a boss soul this seed doesn't use."""
+    return (name not in ABILITIES and name not in BOSS_SOULS) or have[ability_marker(name)] > 0
+
+
+def has_item(name: str, have) -> bool:
+    if name in ANSWER_IN:
+        return not have[ability_marker(name)] or have[ANSWER_IN[name]] > 0
+    if not in_use(name, have):
+        return True
+    if name == GUN:
+        # (the Samurai Edge counts in a seed whose arsenal has it: it has the marker then)
+        armed = any(have[g] > 0 for g in GUNS) or (have[SAMURAI] > 0 and have[ability_marker(SAMURAI)] > 0)
+        return armed and (not have[LICENSE_ON] or have[GUN_LICENSE] > 0)
+    return have[name] > 0 or (name == INSIGNIA_KEY and all(have[n] > 0 for n in INSIGNIA_OLD))
 
 
 def requirement_met(requires, have) -> bool:
     """requires: item names (GUN = any gun); have: a Counter of item names."""
-    return all(any(have[g] > 0 for g in GUNS) if r == GUN else have[r] > 0 for r in requires)
+    return all(has_item(r, have) for r in requires)
 
 
 DOORS = [
@@ -189,8 +389,10 @@ PICKUPS = [
     # Dining Room
     ("Dining Room", "Dining Room - Ink Ribbons", "Ink Ribbon", ()),
     ("Dining Room", "Dining Room - Wooden Emblem", "Wooden Emblem", ()),
-    ("Dining Room", "Dining Room - Blue Gemstone", "Blue Gemstone", ()),   # push statue from 2F (free)
-    ("Dining Room", "Dining Room - Shield Key", "Shield Key", ("Gold Emblem",)),
+    # the statue is pushed off the 2F balcony, then the gemstone is picked up downstairs: both rooms
+    # (TessarionAM 2026-12-20: in logic with only the Dining Room, but the 2F door was locked)
+    ("Dining Room", "Dining Room - Blue Gemstone", "Blue Gemstone", (STATUE_PUSHED,)),
+    ("Dining Room", "Dining Room - Shield Key", "Shield Key", ("Gold Emblem", CLOCK)),
     # Dining Room 2F
     ("Dining Room 2F", "Dining Room 2F - Dagger", "Dagger", ()),
     # Bar (piano puzzle: both music pieces; an emblem must be swapped in or you're trapped -
@@ -268,7 +470,7 @@ PICKUPS = [
     ("Small Library", "Small Library - Dog Whistle", "Dog Whistle", ()),
     ("Small Library", "Small Library - Handgun Magazine", "Handgun Magazine", ()),
     ("Small Library", "Small Library - Lighter", "Lighter", ()),
-    ("Armor Room", "Armor Room - Mask without eyes, nose, or mouth", "Mask without eyes, nose, or mouth", ()),
+    ("Armor Room", "Armor Room - Mask without eyes, nose, or mouth", "Mask without eyes, nose, or mouth", (KNIGHTS,)),
     ("Pillar Room", "Pillar Room - Green Herb 1", "Green Herb", ()),
     ("Pillar Room", "Pillar Room - Green Herb 2", "Green Herb", ()),
     ("Attic", "Attic - Mask without a nose", "Mask without a nose", ()),
@@ -341,9 +543,11 @@ ROOMS += [r for r in ["Tiger Statue Room", "Large Art & Mirror Rooms", "Courtyar
     "Altar Stairway Passage", "Fountain", "Residence Central Corridor", "Room 002",
     "Lab Entrance", "Cell Entrance", "Lab Elevator Entry", "Heliport Elevator",
     "Power Control Room", "Cell", "Elevator to Main Laboratory", "Forked Passage",
-]
+] + ["Hidden Wardrobe"]
 
 DOORS += [
+    # Art Room -> Hidden Wardrobe: the Closet Key's door (2026-12-20, see CLOSET_KEY)
+    ("Art Room", "Hidden Wardrobe", ("Closet Key",), False),
     # --- Mansion, Helmet Key doors (GUESS: every new Mansion room needs the Helmet Key) ---
     ("Main Hall", "Large Art & Mirror Rooms", HELMET, False),
     ("West Wing Inner Stairway", "Trophy Room", HELMET, False),
@@ -362,7 +566,9 @@ DOORS += [
     # the door takes the Broach, which is inside the Jewelry Box - and the box only opens with the
     # Red Jewel (TessarionAM, seed test 5: had the box, not the gem, logic said Courtyard Study was open)
     # TessarionAM (2026-11-13): the door only needs the insignia (the Broach) - no Helmet Key
-    ("Dark Corridor", "Courtyard Study", ("Jewelry Box (Broach)", "Red Jewel"), False),
+    # 2026-12-22 (TessarionAM: "the royal insignia key added to the item pool as well as its door
+    # shuffled into the door lock randomiser"): the key itself is the item now (see POOL_SWAP).
+    ("Dark Corridor", "Courtyard Study", (INSIGNIA_KEY,), False),
     # (Secret Passage = BhdTool 0x20C "Sliding Trap Room"; one-way drop down to Concrete Passage 1.)
     # --- Courtyard ---
     ("Garden Shed", "Main Garden", (), False),
@@ -402,7 +608,10 @@ DOORS += [
     ("Aqua Ring Storage", "Aqua Ring Entry", (), True),
     ("Residence Central Corridor", "Gallery", ("Gallery Key",), False),
     ("Gallery", "Room 003", ("003 Key",), False),
-    ("Gallery", "Plant 42 Room", ("003 Key", "Red Book", "Insecticide Spray", "Control Room Key", GUN), False),  # confirmed in play (TessarionAM, 2026-11-15)
+    # TessarionAM 2026-12-20: Plant 42's room is through Room 003 (its bookcase needs the Red Book);
+    # the 003 Key is only Room 003's door, which the door lock randomiser may change. Killed in his
+    # 2026-12-19 seed with no Insecticide Spray and no Control Room Key.
+    ("Room 003", "Plant 42 Room", ("Red Book", GUN), False),
     # --- Caves (Courtyard B1/B2) ---
     # TessarionAM (2026-11-12): the caves need the Battery (the S&M Object, Square Crank and Sword Key
     # are already on the way here). The three crests were a wrong guess.
@@ -425,7 +634,9 @@ DOORS += [
     # Broken Flamethrower is always placed down here, before that door (FLAMETHROWER_LOCATIONS,
     # World.create_items), and handed straight to Jill (DIRECT_ITEMS) - there's no item box below.
     # With it guaranteed here, Lisa's door needs nothing more in the logic.
-    ("Generator Room", "Garbage Compactor Room", ("Shaft", "Cylinder", "Hexagonal Crank"), True),
+    # TessarionAM 2026-12-20: the lift needs the Shaft and the Cylinder only (his seed: down at 21:03,
+    # the Hexagonal Crank only arrived at 21:29)
+    ("Generator Room", "Garbage Compactor Room", ("Shaft", "Cylinder"), True),
     ("Garbage Compactor Room", "Winding Underground Passage", (), False),
     ("Winding Underground Passage", "Underground Storage Room", (), False),
     ("Winding Underground Passage", "Lisa's Room", (), False),
@@ -433,20 +644,25 @@ DOORS += [
     # --- Altar ---
     # Two Stone & Metal Objects (the 2nd = Stone Ring + Metal Object). GUESS: the passage may
     # only open after the caves story, so we also require everything that reaches Lisa's Room.
+    # TessarionAM 2026-12-20: only the two Stone & Metal Objects are needed to go down (the crests,
+    # crank and the rest of the caves were a guess; his seed went down with just the Wind Crest)
     ("Main Hall", "Altar Stairway Passage",
-     ("Stone & Metal Object", "Jewelry Box (Stone Ring)", "Metal Object") + REACH_LISA, False),
+     ("Stone & Metal Object", "Jewelry Box (Stone Ring)", "Metal Object"), False),
     ("Altar Stairway Passage", "Jessica's Tomb", (), False),
     ("Jessica's Tomb", "Fountain", (), False),
     # --- Laboratory ---
     ("Fountain", "Lab Entrance", MEDALS, False),
     ("Lab Entrance", "Lab Item Box Room", (), False),
     ("Lab Item Box Room", "Lab Stairway", (), False),
-    ("Lab Stairway", "Visual Data Room", ("Slide Filter", "X-Ray 1", "X-Ray 2"), False),   # confirmed in play (TessarionAM, 2026-11-15)
+    # The door has a password, which the X-rays (with the Slide Filter) tell you. It never changes, so
+    # players who know it skip that (TessarionAM's 2026-12-19 seed: in with no X-Ray 1), but the logic
+    # keeps it for players who don't (TessarionAM, 2026-12-20 11:06).
+    ("Lab Stairway", "Visual Data Room", (LAB_COMPUTER, "Slide Filter", "X-Ray 1", "X-Ray 2"), False),
     ("Lab Stairway", "'O' Room", (), False),
     ("'O' Room", "Operating Room", (), False),
     ("'O' Room", "Morgue", ("Power Key",), False),     # Evil Resource: needs the Key for the Power Area
     ("'O' Room", "Pass Code Corridor", (), False),
-    ("Pass Code Corridor", "X-Ray Room A", (), False),
+    ("Pass Code Corridor", "X-Ray Room A", (LAB_COMPUTER,), False),
     ("Pass Code Corridor", "X-Ray Room B", (), False),
     ("Pass Code Corridor", "Cell Entrance", (), False),
     ("'O' Room", "Lab Elevator Entry", ("Power Key",), False),                     # confirmed in play (TessarionAM, 2026-11-15)
@@ -465,7 +681,9 @@ DOORS += [
     # run freed Chris at 18:45, after the Tyrant at 18:42). It used to need only the Master Key, so
     # the tracker showed the Cell early (TessarionAM, 2026-12-15 11:32).
     ("Cell Entrance", "Cell", ("Master Key",) + REACH_MAIN_LAB, False),
-    ("Lab Entrance", "Passage to Heliport", ("Master Key",) + REACH_MAIN_LAB, False),  # GUESS: opens in the escape
+    # TessarionAM 2026-12-20: the MO Disks have nothing to do with it. The Master Key opens it (the
+    # client turns its type-19 lock off when Jill carries the key, v0.9.36); Power Key + Fuel Capsule kept.
+    ("Lab Entrance", "Passage to Heliport", ("Master Key", "Power Key", "Fuel Capsule"), False),
     # 2026-12-16 audit: the Heliport elevator runs on the Fuse Unit (FINAL_REQUIRES already said so,
     # but the Heliport itself was reachable without it, so the Fuse Unit could be placed on the
     # Heliport check - 2 unbeatable seeds in 150).
@@ -567,8 +785,10 @@ PICKUPS += [
     ("Gallery", "Gallery - Handgun Magazine", "Handgun Magazine", ()),
     ("Plant 42 Room", "Plant 42 Room - Helmet Key", "Helmet Key", ()),
     ("Aqua Ring Entry", "Aqua Ring Entry - Green Herb", "Green Herb", ()),
-    # in the Aqua Ring Exit, behind the Control Room Key door (TessarionAM, seed test 5)
-    ("Aqua Ring Entry", "Aqua Ring Exit - Magnum Rounds", "Magnum Rounds", ("Control Room Key",)),
+    # in the Aqua Ring Exit: the part of the Entry room (0x40D) behind its one-sided door, reached
+    # from the Aqua Ring Storage (TessarionAM 2026-12-18: "not in the Aqua Ring Entry but the exit
+    # and are out of reach"; was Entry + Control Room Key, which ignored the Walkway door's lock)
+    ("Aqua Ring Storage", "Aqua Ring Exit - Magnum Rounds", "Magnum Rounds", ()),
     ("Aqua Ring Storage", "Aqua Ring Storage - Shotgun Shells", "Shotgun Shells", ()),
     ("Control Room", "Control Room - First Aid Box", "First Aid Box", ()),
     ("Aqua Ring Water Tank", "Aqua Ring Water Tank - Gallery Key", "Gallery Key", ()),
@@ -580,7 +800,7 @@ PICKUPS += [
     ("Lab Stairway", "Lab Stairway - Green Herb 1", "Green Herb", ()),
     ("Lab Stairway", "Lab Stairway - Green Herb 2", "Green Herb", ()),
     ("Visual Data Room", "Visual Data Room - First Aid Spray", "First Aid Spray", ()),
-    ("Visual Data Room", "Visual Data Room - Power Key", "Power Key", ()),
+    ("Visual Data Room", "Visual Data Room - Power Key", "Power Key", (KEYPAD,)),
     ("Visual Data Room", "Visual Data Room - MO Disk 3", "MO Disk 3", ()),
     ("Visual Data Room", "Visual Data Room - Shotgun Shells", "Shotgun Shells", ()),
     ("'O' Room", "'O' Room - Dagger", "Dagger", ()),
@@ -607,6 +827,8 @@ PICKUPS += [
     # 2026-11-14 00:53:05 (TessarionAM's logs).
     ("Cell", "Cell - Shotgun Shells", "Shotgun Shells", ()),
 ]
+# Appended last (location ids are list positions): 2026-12-21.
+PICKUPS += [("Attic", "Attic - Assault Shotgun", "Assault Shotgun", ())]
 
 # Rooms with an ITEM BOX (2026-11-10, from where TessarionAM took items out of the box in his run,
 # matching the typewriter rooms). Received items go to the item box, so they can only be USED
@@ -652,39 +874,59 @@ EVENTS = [
     ("Falls Area", BATTERY_LIFT, ("Battery",)),                     # +0x22A.6
     # 2026-11-15: the Broken Flamethrower is always placed below the cave lift, before Lisa's door
     ("Garbage Compactor Room", FLAMETHROWER_FOUND, ()),
+    ("Dining Room 2F", STATUE_PUSHED, ()),           # the Dining Room's Blue Gemstone statue
+    ("Operating Room", LAB_COMPUTER, ()),            # opens X-Ray Room A and the Visual Data Room
 ]
 EVENT_NAMES = frozenset(name for _, name, _ in EVENTS)
 
 # MISSABLE checks (TessarionAM, 2026-11-12): a story choice decides whether you ever get them, so the
 # check itself always holds a junk item, and its real item goes into the pool to be found
 # elsewhere. Missable items that aren't a check yet (no flag mapped) still go into the pool.
+# Since 2026-12-23 (TessarionAM: "are there other items like this that we can make sure always spawn and then return
+# their checks to normal?") most of them are ordinary checks: client/always_there.py keeps the Master Key and the Bar's
+# Gold Emblem, the client places the Attic's shotgun, and LOST_CHECKS covers the rest. The Heliport's Signal Rockets
+# are one too since 2026-12-24 (TessarionAM: "make the signal rockets a normal check"): the lift goes both ways.
 MISSABLE = {
-    "Jessica's Tomb - Barry's Magnum": "Barry's Magnum",   # keeping it gets Barry killed
-    # Evil Resource: "If Barry got killed in the altar, this key will be on the body of Wesker"
-    "Main Laboratory - Master Key": "Master Key",
     "Main Hall - Acid Shells (Barry)": "Acid Shells",      # only if Barry is there and you have room
-    **{f"Greenhouse - Green Herb {i}": "Green Herb" for i in range(1, 6)},   # the Herbicide can kill them
-    # using an Insecticide Spray (e.g. one received from the multiworld) removes the Gallery's own
-    # spray from the game (TessarionAM, 2026-11-13); the client sends this check when a spray is used
-    "Gallery - Insecticide Spray": "Insecticide Spray",
-    "Outside Balcony - Collar (Cerberus)": "Collar",       # the whistle stops working once you have one
-    # The Heliport lift goes up once (TessarionAM, 2026-12-16 20:44): this check always holds junk, so
-    # nothing there is worth riding up for before you have the Signal Rockets to finish.
-    "Heliport - Signal Rockets": "Signal Rockets",
 }
+# (A check since 2026-12-24, TessarionAM: "Barrys shells should be randomised but always have a junk check". His scene is
+# seen by game_bridge._barry_tick; once it can't come any more the shells lie in the hall, client/barry_shells.py.)
+# Pickups the game takes away for good: when it does, the client sends their checks, so none is ever lost.
+# (flag byte, bit): the checks. (1, 0x66) = the Herbicide killed the herbs; (1, 0xA8) = the Gallery's bees are dead,
+# its spray is gone. (Barry's Magnum lies there either way since 2026-12-24, client/altar_pickups.py.)
+LOST_CHECKS = {(0x228, 6): tuple(f"Greenhouse - Green Herb {i}" for i in range(1, 6)),
+               (0x231, 0): ("Gallery - Insecticide Spray",)}
+# Checks that can hold anything but a progression item. None since 2026-12-24: there is no countdown after the Tyrant
+# (TessarionAM played on for nine minutes), and the lifts lead out of the Laboratory again.
+NO_PROGRESSION: frozenset = frozenset()
+# The client never marks these as taken by itself after a reload: scenes and puzzles look at their flags.
+STORY_PICKUPS = frozenset(MISSABLE) | NO_PROGRESSION | {"Heliport - Signal Rockets", "Main Laboratory - Master Key", "Bar - Gold Emblem", "Attic - Assault Shotgun"}.union(
+    *LOST_CHECKS.values())
 # Checks that can't be done any more once an item has been received: the tracker drops them.
-GONE_WHEN = {"Outside Balcony - Collar (Cerberus)": "Collar"}
+GONE_WHEN: dict = {}
+# Checks the game won't let you do any more once ANOTHER check is done (TessarionAM 2026-12-20 12:16):
+# the Shield Key behind the Dining Room clock only comes out once a Gold Emblem is in the fireplace;
+# if that was a received one, the Bar's own Gold Emblem can't be taken any more - leave the tracker.
+# (Not any more since 2026-12-23: client/always_there.py.)
+GONE_WHEN_CHECKED: dict = {}
 # The Broken Flamethrower is always placed at one of these (the area below Barry's cave lift, before
 # Lisa's door - see DOORS). Picked at random among those that are checks in the seed.
 FLAMETHROWER_LOCATIONS = ("Garbage Compactor Room - Broken Flamethrower",
                           "Winding Underground Passage - Green Herb", "Winding Underground Passage - Red Herb",
                           "Underground Storage Room - Handgun Magazine", "Underground Storage Room - Magnum Rounds",
                           "Underground Storage Room - Battery Pack")
-# Bonus weapons that are never a location (TessarionAM, 2026-11-14): the Attic Assault Shotgun
-# doesn't spawn for Jill at all, and Brad only drops the Heliport Rocket Launcher if both Barry and
-# Chris were saved, which players can't be made to do. Both are delivered to the item box fine
+# Bonus weapons that are never a location (TessarionAM, 2026-11-14): Brad only drops the Heliport Rocket Launcher if both Barry and
+# Chris were saved, which players can't be made to do. It is delivered to the item box fine
 # (logs 2026-11-12/13/14), so they stay in the pool as found items.
-MISSABLE_POOL_ITEMS = ("Assault Shotgun", "Rocket Launcher")
+MISSABLE_POOL_ITEMS = ("Rocket Launcher", "Collar",
+                       "Closet Key",   # 2026-12-20: no vanilla spot in a normal game (see CLOSET_KEY)
+                       "Bonus Rocket Launcher",   # 2026-12-24: 4 rockets (client/ammo_shown.py)
+                       "Samurai Edge")   # 2026-12-21, 30 rounds since 2026-12-23: its unlimited ammo turned off (filters.LimitedAmmo)
+# Retired checks (0.9.36, TessarionAM 2026-12-18): never checks again, but kept in PICKUPS so every
+# other location keeps its id. The Cerberus' Collar: the client turns its balcony pickup flag
+# (+0x2F6.7, the Crimson Head trigger) on at game start, so the dog never brings it. The Collar
+# itself stays in the pool (MISSABLE_POOL_ITEMS): it holds the Coin for the 'Death' Passage key.
+RETIRED_CHECKS = frozenset({"Outside Balcony - Collar (Cerberus)"})
 # Spot events that happen when a pickup is taken from its vanilla spot. The live tracker only
 # counts them once that pickup's check has really been collected (seed test 5, 2026-11-12).
 EVENT_SPOT_CHECK = {ARMOR_SPOT: "'Death' Passage - Armor Key", HELMET_SPOT: "Plant 42 Room - Helmet Key"}
@@ -695,10 +937,11 @@ KEEP_VANILLA = frozenset({"Mansion Drug Room - Serum"})
 
 # Items the client hands to Jill directly, not via the item box (the Lock Pick goes to her hidden
 # slot, the Book of Curses to her inventory - every item box needs the Sword Key to reach).
-DIRECT_ITEMS = frozenset({"Lock Pick", "Book of Curses", "Broken Flamethrower"})
+# (the abilities are never in the box either: they work from the moment they are received)
+DIRECT_ITEMS = frozenset({"Lock Pick", "Book of Curses", "Broken Flamethrower", *ABILITIES, *BOSS_SOULS})
 
 FINAL_ROOM = "Heliport"
-FINAL_REQUIRES = ("Signal Rockets", "Fuse Unit")
+FINAL_REQUIRES = ("Signal Rockets", "Fuse Unit", GUN, "Tyrant's Soul")      # GUN and the soul: the Tyrant
 
 # BOSS RUSH (TessarionAM, 2026-11-14): the Signal Rockets are locked behind these seven bosses. The
 # client sends BOSS_RUSH_LOCATION once every kill bit is on; that location holds the Signal Rockets.
@@ -776,10 +1019,20 @@ EXTRA_CHECKS = [
 SAVE_ROOM_NOTE = "Save Room Note (Drug Room or East Wing Storeroom)"
 # Checks you can do from any one of several rooms: name -> the rooms.
 EITHER_ROOM = {SAVE_ROOM_NOTE: ("Mansion Drug Room", "East Wing Storeroom")}
+# "Dining Room 2F - File" (+0x319.6) is the self-defence file: it pops up the first time Jill picks up
+# a defensive item, wherever that is (TessarionAM 2026-12-20; his seed: on with the Art Room Dagger,
+# the 2F door still locked; his 12-19 Cabin-start seed: on with the Garden Shed Battery Pack). Reachable
+# from any room with a Dagger, Battery Pack or Self-Defence Gun lying free. It was called "Dining Room 2F - File" until
+# his seed of 2026-12-24, where a hint gave that name and he had it in the mirror room. (IDs go by place in the list.)
+SELF_DEFENCE_FILE = "First Self-Defence Item - Note"
+DEFENSIVE_PICKUPS = ("Dagger", "Battery Pack", "Self-Defence Gun")
+EITHER_ROOM[SELF_DEFENCE_FILE] = tuple(sorted({r for r, _n, i, q in PICKUPS if i in DEFENSIVE_PICKUPS and not q}))
 FILE_CHECKS = [
     ("Researcher's Bedroom", "Researcher's Bedroom - File", 0x318, 0),
     ("Small Library", "Small Library - File 1", 0x318, 1),
-    ("Northern Corridor", "Northern Corridor - File", 0x318, 3),   # Tea Room / Northern Corridor (one game room)
+    # on the Tea Room side of game room 0x103 (TessarionAM 2026-12-20; his seed: 6 s after walking in
+    # from the Dining Room, the corridor door still shut). The name stays so the location ID stays.
+    ("Tea Room", "Northern Corridor - File", 0x318, 3),
     ("Room 002", "Room 002 - File", 0x318, 4),
     ("Room 003", "Room 003 - File", 0x318, 5),
     ("Trophy Room", "Trophy Room - File", 0x318, 6),
@@ -788,7 +1041,7 @@ FILE_CHECKS = [
     ("Fish Tank Room", "Fish Tank Room - File", 0x319, 2),
     ("Room 001", "Room 001 - File", 0x319, 3),
     ("Dining Room", "Dining Room - File", 0x319, 5),   # GUESS: seen in the Dining Room and once in the Mirror Corridor
-    ("Dining Room 2F", "Dining Room 2F - File", 0x319, 6),
+    ("Dining Room 2F", SELF_DEFENCE_FILE, 0x319, 6),
     ("Jessica's Tomb", "Jessica's Tomb - File 1", 0x31a, 1),
     ("Main Laboratory", "Main Laboratory - File", 0x31a, 2),
     ("Bar", "Bar - File", 0x31a, 3),   # next to the Gold Emblem (TessarionAM)
@@ -808,6 +1061,164 @@ FILE_CHECKS = [
 FILE_REQUIRES = {"Bar - File": ("Missing Music", "Music, mid-pages")}   # behind the piano wall: Moonlight Sonata
 EXTRA_CHECKS += [("file", room, name, FILE_REQUIRES.get(name, ())) for room, name, _, _ in FILE_CHECKS]
 
+# CLOSET KEY (TessarionAM 2026-12-20 13:20): the "Once again" bonus key, now part of every seed. His
+# 12:59 log: a new "Once again" game had item 62 in the box (the game's key-type table at 0xC2FF20:
+# key type 11 -> item 62) and it opened Art Room -> Hidden Wardrobe (0x11C; door record key 139 =
+# type 11, unlock flag 46) at 13:07. The room is a costume closet with no pickup: its check is the
+# First Visit. Appended last so no existing ID shifts.
+CLOSET_KEY = "Closet Key"
+CLOSET_ROOM = "Hidden Wardrobe"
+EXTRA_CHECKS += [("room", CLOSET_ROOM, f"{CLOSET_ROOM} - First Visit", ())]
+
+# MAPS AND FILES AS ITEMS (TessarionAM 2026-12-22): item name -> the game's flag number for it (type 3:
+# number n = bit n % 8 of flags + 0x2DC + n // 8). Names from the game's own File menu (table 0xC3C910 +
+# ItemMes_eng). Trevor's Diary and Family Picture & Notes are found in parts, each part its own item.
+# Not here: the two help pages that pop up by themselves (flags 493 and 494: checks, junk items).
+DOCUMENTS = {
+    "Map of the Mansion 1F": 464, "Map of the Mansion 2F": 466, "Map of the Mansion B1": 467,
+    "Map of the Courtyard": 468, "Map of the Caves": 469, "Map of the Residence": 471,
+    "Map of the Aqua Ring": 472, "Map of the Laboratory": 473,
+    "Keeper's Diary": 480, "Botany Book": 481, "Kenneth's Film": 483, "Plant 42 Report": 484,
+    "Organic Chemistry Lab Experiment": 485, "Mail to the Chief of Security": 486,
+    "Security Protocols": 487, "Fax": 489, "Researcher's Will": 490, "Suicide Note": 491,
+    "Family Picture & Notes, part 2": 497, "Observation Note": 498,
+    "Trevor's Diary, part 1": 499, "Trevor's Diary, part 2": 500, "Trevor's Diary, part 3": 501,
+    "Family Picture & Notes, part 1": 502, "Barry's Photograph": 506, "V-ACT": 508,
+    "Body Disposal": 509, "Crumpled Memo": 510,
+}
+# the check where the game has each one
+DOCUMENT_AT = {}
+for _doc, _n in DOCUMENTS.items():
+    if _n < 480:
+        DOCUMENT_AT[next(name for c, _r, name, _q in EXTRA_CHECKS if c == "map" and name.endswith(" - " + _doc))] = _doc
+    else:
+        DOCUMENT_AT[next(name for _r, name, off, bit in FILE_CHECKS if (off - 0x2DC) * 8 + bit == _n)] = _doc
+
 # In-game item id each category's pickup shows (BhdTool's item table has a single
-# "Map" = 130). Used by the client/mapper; the multiworld gets filler instead.
+# "Map" = 130). Used by the client/mapper. The pool gets the map / file itself (DOCUMENTS).
 EXTRA_CATEGORY_GAME_ID = {"map": 130, "file": 9001}   # 9001 = our own marker for "a file" (no item)
+
+# ---------------------------------------------------------------------------
+# WHAT NEEDS PUSHING, CLIMBING AND A GUN (TessarionAM 2026-12-22 19:16), added to the lists above.
+# Read from the game (2026-12-22): only 26 object models can be pushed (class uObject04) and only 17 spots
+# can be climbed (room area type 7); their rooms and places are in the project doc of that day.
+# Where it isn't certain that a check needs the push, the logic asks for it: that can hide a check for a
+# while, the other way round could make a seed impossible.
+# (room, room): what is added, both ways where the link goes both ways
+ABILITY_DOORS = {
+    # the chest stands in the corridor to the Sword Key door, the Dagger and the wardrobe
+    ("Art Room", "'L' Corridor"): (STRENGTH,),
+    ("Art Room", "Hidden Wardrobe"): (STRENGTH,),
+    ("'Death' Passage", "Library"): (STRENGTH, GUN),                  # a statue by the door; Yawn
+    ("Attic Entry", "Attic"): (GUN,),                                 # Yawn
+    ("Secret Passage", "Concrete Passage 1"): (STRENGTH,),            # the statue between the moving walls
+    ("Water Pool", "Falls Area"): (CLIMB,),                           # down into the empty pool and out again
+    ("Falls Area", "Mining Area"): (CLIMB,),                          # ladder
+    # the lift is one way: everything the caves below need must be there first
+    ("Generator Room", "Garbage Compactor Room"): (STRENGTH, CLIMB),
+    ("Lisa's Room", "Cabin"): (CLIMB,),                               # ladder
+    # the plant's holes in the floor: the statue goes over them
+    ("Residence Entry Corridor", "Rec Room"): (STRENGTH,),
+    ("Residence Entry Corridor", "Residence Central Corridor"): (STRENGTH,),
+    ("Residence Entry Corridor", "Room 001"): (STRENGTH,),
+    ("Room 002", "Aqua Ring Entry"): (STRENGTH, CLIMB),               # two bookcases, then a ladder
+    ("Aqua Ring Entry", "Aqua Ring Walkway"): (STRENGTH, CLIMB),      # three crates into the water
+    ("Control Room", "Aqua Ring Storage"): (CLIMB,),                  # down to the lower half
+    ("Aqua Ring Storage", "Aqua Ring Water Tank"): (GUN,),            # Neptune
+    ("Altar Stairway Passage", "Jessica's Tomb"): (STRENGTH, CLIMB, "Lisa Trevor's Soul"),  # Lisa: the four stones
+    ("Room 003", "Plant 42 Room"): ("Plant 42's Soul",),              # the key comes out once the plant is dead
+    ("Main Laboratory Entrance", "Main Laboratory"): ("Tyrant's Soul",),
+    # The way on opens once all six webs are cut (0x637A20: kill flags 0x28B-0x290), and without the soul there are no
+    # webs to cut (TessarionAM 2026-12-24: "I need black tigers soul to get the checks past his boss room")
+    ("Spider Room", "Straight Passage"): ("Black Tiger's Soul",),
+    # The Cell opens after the Tyrant: its lock (type 19) waits for flag (0, 0xC0), which the Main Laboratory Entrance
+    # sets when Jill comes back from him (0x4CD1A9)
+    ("Cell Entrance", "Cell"): ("Fuse Unit", GUN, "Tyrant's Soul"),
+    ("Jessica's Tomb", "Fountain"): (GUN,),                           # Lisa, before the lift down
+    ("Lab Entrance", "Lab Item Box Room"): (CLIMB,),                  # ladder
+}
+ABILITY_CHECKS = {
+    "Art Room - Dagger": (STRENGTH,),
+    "Art Room - Map of the Mansion 1F": (STRENGTH, CLIMB),
+    "'L' Corridor - Handgun Magazine": (STRENGTH,),
+    "Bar - Missing Music": (STRENGTH,),
+    "Large Gallery - Mask without a mouth": (STRENGTH,),              # a pushable object right at the mask
+    "Armor Room - Mask without eyes, nose, or mouth": (STRENGTH,),
+    "Small Dining Room - Music, mid-pages": (STRENGTH,),
+    "'Death' Passage - Armor Key": (STRENGTH,),                       # two statues beside the key
+    "Trophy Room - Yellow Jewel": (STRENGTH, CLIMB),
+    "Trophy Room - Red Jewel": (STRENGTH, CLIMB),
+    "Library - Green Herb 1": (CLIMB, GUN),
+    "Library - Green Herb 2": (CLIMB, GUN),
+    # only there once Yawn is beaten (0x4B626B), so it needs him to be there (TessarionAM 2026-12-23 20:12). The herbs
+    # are there from the start: he took both without the soul.
+    "Library - Last Book, vol. 2": (CLIMB, GUN, "Yawn's Soul"),
+    "Attic - Mask without a nose": (GUN,),
+    "Attic - Assault Shotgun": (GUN,),
+    "Jessica's Tomb - Barry's Magnum": (GUN, STRENGTH, CLIMB),        # there once Lisa is beaten
+    "Jessica's Tomb - File 2": (GUN, STRENGTH, CLIMB),                # the same: Barry's photograph
+    # the game puts the key there in the scene of Neptune's attack (0x657BC5; on later visits 0x4C6C15)
+    "Aqua Ring Water Tank - Gallery Key": (GUN, "Neptune's Soul"),
+    "Crypt - Stone & Metal Object": ("Crypt Crimson Head's Soul",),   # in the coffin once he is dead (0x4A7CAF)
+    "Secret Passage - Last Book Vol. 1": (STRENGTH,),
+    "Secret Passage - Dagger": (STRENGTH,),
+    "Secret Passage - File": (STRENGTH,),
+    "Trophy Room - File": (STRENGTH, CLIMB),
+    "Underground Statue Room - Cylinder": (STRENGTH,),
+    "Garbage Compactor Room - Broken Flamethrower": (STRENGTH, CLIMB),
+    "Lisa's Room - Jewelry Box (Stone Ring)": (CLIMB,),
+    "Lisa's Room - Green Herb": (CLIMB,),
+    "Lisa's Room - Blue Herb": (CLIMB,),
+    "Control Room - Map of the Aqua Ring": (CLIMB,),
+    "Residence Entry Corridor - Blue Herb 1": (CLIMB,),               # behind the stack of crates
+    "Residence Entry Corridor - Blue Herb 2": (CLIMB,),
+    "Residence Entry Corridor - Blue Herb 3": (CLIMB,),
+    "Morgue - Battery Pack": (STRENGTH, CLIMB),                       # on the raised parts of the floor
+    "Morgue - Shotgun Shells": (STRENGTH, CLIMB),
+    # events
+    STATUE_PUSHED: (STRENGTH,),
+    ARMOR_SPOT: (STRENGTH,),
+    FLAMETHROWER_FOUND: (STRENGTH, CLIMB),
+}
+# Boss kills: a gun for every one of them, whatever lies in front of it.
+_SOUL_OF = {boss: soul for soul, boss in BOSS_SOULS.items()}
+BOSSES[:] = [(n, room, bit, tuple(req) + (GUN,) + {"Library": (CLIMB,), "Jessica's Tomb": (STRENGTH, CLIMB)}.get(room, ())
+              + (_SOUL_OF[n],)) for n, room, bit, req in BOSSES]
+
+
+def _add(req, more) -> tuple:
+    return tuple(req) + tuple(m for m in more if m not in req)
+
+
+def _add_abilities():
+    links, names = set(), set()
+    for i, (a, b, req, one_way) in enumerate(DOORS):
+        more = ABILITY_DOORS.get((a, b))
+        if more:
+            links.add((a, b))
+            DOORS[i] = (a, b, _add(req, more), one_way)
+    for rows, name_at in ((PICKUPS, 1), (EVENTS, 1), (EXTRA_CHECKS, 2)):
+        for i, row in enumerate(rows):
+            more = ABILITY_CHECKS.get(row[name_at])
+            if more:
+                names.add(row[name_at])
+                rows[i] = (*row[:-1], _add(row[-1], more))
+    return set(ABILITY_DOORS) - links, set(ABILITY_CHECKS) - names
+
+
+# With shuffled doors Jill can arrive inside these, so there the gun counts for the checks in the room
+# (ABILITY_CHECKS), not for the doors (door_shuffle: 36 of 40 layouts work that way, under 17 the other way)
+GUN_ON_CHECKS = ("Attic", "Library", "Aqua Ring Water Tank", "Fountain")
+ABILITY_UNKNOWN = _add_abilities()        # names that match nothing (the tests want both empty)
+
+# Doors the client keeps shut until the abilities are there, by game rooms: the way DOWN each ladder
+# (never the way back up, so nobody gets stuck), and the two places Jill can't leave without them.
+ABILITY_LOCKS = {
+    "302->307": (CLIMB,), "406->40d": (CLIMB,), "500->502": (CLIMB,), "314->319": (CLIMB,),
+    "309->316": (STRENGTH, CLIMB), "31a->315": (STRENGTH, CLIMB, "Lisa Trevor's Soul"),
+    "514->513": ("Tyrant's Soul",),        # his scene, like Lisa's, starts as Jill walks in
+}
+ABILITY_LOCK_FLAG = 253                    # an unlock flag that stays off (door_locks keeps it free)
+# Rooms where both abilities always work: no way back (below the cave lift, Lisa's fight), or Jill can step
+# down from a ledge there and has to climb it again to get out (the Cabin, Neptune's tank).
+ABILITY_FREE_ROOMS = frozenset({0x314, 0x315, 0x316, 0x317, 0x318, 0x319, 0x412})

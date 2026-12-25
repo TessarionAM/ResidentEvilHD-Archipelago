@@ -177,7 +177,9 @@ class WrongDoor:
                     return
                 self._unlock_doors(conn)
                 s["cell_lock_until"] = None
-                self.notices.append(("...the cell door clicks open.", "info"))
+                self.notices += [("The cell door clicks open...", "info"),
+                                 (f"You received Wrong Door Trap from {s['sender']}.", "info")]
+                s["told"] = True
                 self._save()
             self._point_doors(conn, pid, room, s["home"], arrival(s["home"], s.get("back_from")))
 
@@ -204,8 +206,8 @@ class WrongDoor:
             s["restore_due"] = True
             if room == s["decoy"]:
                 s["phase"] = "decoy"
-                msg = s["message"] + f" (Wrong Door Trap from {s['sender']})"
-                self.notices.append((msg, "info"))
+                # what it was only comes once the door is open again (TessarionAM 2026-12-24 16:33)
+                self.notices.append((s["message"], "info"))
                 if room == CELL:
                     s["cell_lock_until"] = time.time() + SETTLE + CELL_LOCK_SECONDS
                 log.info("Wrong Door Trap: Jill went through a door into %#x.", room)

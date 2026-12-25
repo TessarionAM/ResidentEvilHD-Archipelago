@@ -57,6 +57,8 @@ def status(conn, build_key: str) -> str:
 def set_door_skip(conn, build_key: str, enable: bool) -> int:
     """Turn door skip on/off. Returns how many patches were written. Checks every patch
     before writing any, so it never leaves the game half-patched by surprise."""
+    if getattr(conn, "module_base", 0) is None:      # the game has just closed (2026-12-20 21:28)
+        return 0
     patches = PATCHES.get(build_key.replace("_steamless", ""))
     if not patches:
         raise DoorSkipError("Door skip isn't known for this game version.")

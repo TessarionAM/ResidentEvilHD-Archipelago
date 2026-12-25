@@ -50,6 +50,7 @@ PULSE_LOW, PULSE_HIGH, PULSE_SECONDS = 0.75, 1.5, 2.0   # Jill's room: 25% darke
 # disappears once the boss is dead (TessarionAM, 19:15). Drawn from rects (pixel art), like
 # everything else here.
 SKULL_ALIVE, SKULL_DEAD, SKULL_EYES = rgba("f2ead8"), rgba("6b6f76"), rgba("0b0c0e")
+STALKER_ON, STALKER_DOWN = rgba("d63a2f"), rgba("8a6d6a")      # the stalker's marker (test build)
 SKULL = (".XXXXX.",
          "XXXXXXX",
          "X..X..X",
@@ -83,6 +84,7 @@ class Scene:
         self.floor = None
         self.here: List[str] = []
         self.skulls: List[Tuple[str, str, bool]] = []     # (drawn room, boss, dead) - Boss Rush
+        self.stalker_at: List[str] = []                    # drawn rooms with the stalker dot
 
     def to_grid(self, px, py):
         return (px - self.ox) / self.s, (py - self.oy) / self.s
@@ -130,12 +132,22 @@ def skull_shapes(cx: int, cy: int, px: int, dead: bool) -> List[tuple]:
     return ops
 
 
+def boss_shapes(name: str, cx: int, cy: int, px: int, dead: bool, pictures, small=False) -> List[tuple]:
+    """The boss's own picture on a dark tile (TessarionAM, 2026-12-22 21:42), or the skull while there is none."""
+    if name not in pictures:
+        return skull_shapes(cx, cy, px, dead)
+    side = max(16, px * 11) if small else max(38, px * 13)
+    x, y = cx - side // 2, cy - side // 2
+    return [("rect", SKULL_DEAD if dead else SKULL_ALIVE, x - 2, y - 2, side + 4, side + 4),
+            ("rect", SKULL_EYES, x - 1, y - 1, side + 2, side + 2), ("picture", name, x, y, side)]
+
+
 def build(floor_index: int, state, width: float, height: float, current_room: Optional[str],
           measure: Measure, highlight: Optional[str] = None, here: Optional[List[str]] = None,
-          bosses: Optional[dict] = None) -> Scene:
+          bosses: Optional[dict] = None, stalker: Optional[tuple] = None, pictures=()) -> Scene:
     """here: the drawn rooms Jill is in (from her position, map_position.locate). Without it,
     every drawn room with her game room's number glows. bosses: Boss Rush on - boss event name ->
-    dead (the client's bosses_dead); None = no skulls."""
+    dead (the client's bosses_dead); None = not shown. pictures: the bosses there is a picture of."""
     _counts, doors, elsewhere = state
     f = floor(floor_index)
     sc = Scene()
@@ -170,7 +182,13 @@ def build(floor_index: int, state, width: float, height: float, current_room: Op
     # (Tea Room + Northern Corridor are one room, 0x103; Large Art + Mirror Room are 0x111)
     if here is None:
         group = same_game_room(current_room) if current_room else set()
-        here = [n for n in f.names if n in group or logic_room(n) in group]
+        from .game_data import ROOM_NUMBERS
+        from .map_geometry import MAP_ONLY_NUMBERS
+        num = ROOM_NUMBERS.get(current_room) if current_room else None
+        # a map-only room glows with its own game room (the Aqua Ring Exit is part of the Entry,
+        # 0x40D, though its checks hang off the Storage)
+        here = [n for n in f.names if n in group or (MAP_ONLY_NUMBERS[n] == num if n in MAP_ONLY_NUMBERS
+                                                     else logic_room(n) in group)]
     else:
         here = [n for n in here if n in f.names]
     sc.here = here
@@ -216,9 +234,28 @@ def build(floor_index: int, state, width: float, height: float, current_room: Op
             for drawn in f.names:
                 if drawn == room or logic_room(drawn) == room:
                     lx, ly = f.label_at[drawn]
-                    ops.extend(skull_shapes(X(lx), Y(ly), px, bool(bosses.get(name))))
+                    ops.extend(boss_shapes(name.replace(" Defeated", ""), X(lx), Y(ly), px,
+                                           bool(bosses.get(name)), pictures))
                     sc.skulls.append((drawn, name.replace(" Defeated", ""), bool(bosses.get(name))))
-    _legend(sc, leg_box, fdoors, elsewhere, f, measure, highlight, sc.skulls)
+    if stalker is not None:
+        # stalker = (game room number, name, down): a red dot in its room (2026-12-17, TessarionAM:
+        # "can we get the stalker enemy tracked on the key map")
+        # (2026-12-18: + its position, so a game room drawn as two map rooms - the Tea Room and
+        # Northern Corridor are both 0x103 - shows it only in the one it's in)
+        number, _name, down = stalker[:3]
+        pos = stalker[3] if len(stalker) > 3 else None
+        from .map_position import locate, room_number
+        where = locate(number, pos) if pos else None
+        only = set(where.rooms) if where is not None else None
+        r = max(4, int(round(s * 0.45)))
+        for drawn in f.names:
+            if room_number(drawn) == number and (only is None or drawn in only):
+                lx, ly = f.label_at[drawn]
+                cx, cy = X(lx) + 3 * r, Y(ly)
+                ops.append(("circle", WALL, cx, cy, r + 2))
+                ops.append(("circle", STALKER_DOWN if down else STALKER_ON, cx, cy, r))
+                sc.stalker_at.append(drawn)
+    _legend(sc, leg_box, fdoors, elsewhere, f, measure, highlight, sc.skulls, stalker, pictures)
     return sc
 
 
@@ -245,14 +282,18 @@ def _fit(text, size, maxw, measure, bold=False):
     return text.rstrip() + "..."
 
 
-def _legend(sc, box, fdoors, elsewhere, f, measure, highlight, skulls=()):
+def _legend(sc, box, fdoors, elsewhere, f, measure, highlight, skulls=(), stalker=None, pictures=()):
     ops = sc.ops
     bx, by, bw, bh = box
     ops.append(("rect", PANEL_EDGE, bx - 1, by - 1, bw + 2, bh + 2))
     ops.append(("rect", PANEL, bx, by, bw, bh))
     rows = [("title", "Map key"), ("head", "Rooms"), ("jill", "Jill is here (glows)")]
+    if stalker is not None:
+        _n, name, down = stalker[:3]
+        where = "" if sc.stalker_at else " (other floor)"
+        rows.append(("stalker", (f"{name}{' (down)' if down else ''}{where}", down)))
     for _drawn, boss, dead in skulls:
-        rows.append(("skull", (f"{boss}: {'defeated' if dead else 'still alive'}", dead)))
+        rows.append(("skull", (f"{boss}: {'defeated' if dead else 'still alive'}", dead, boss)))
     rows += [("head", "Doors"),
             ("door", ("open", dict(kind="open", ok=True), "ordinary / unlocked door"))]
     seen = {}
@@ -277,7 +318,8 @@ def _legend(sc, box, fdoors, elsewhere, f, measure, highlight, skulls=()):
     rows.append(("hint", "Hover a room or door for details."))
     rows.append(("hint", "Hover a key here to light up its doors."))
 
-    base = {"title": 28, "head": 24, "jill": 24, "open": 24, "door": 24, "hint": 18, "skull": 24}
+    base = {"title": 28, "head": 24, "jill": 24, "open": 24, "door": 24, "hint": 18, "skull": 24,
+            "stalker": 24}
     need = sum(base[k] for k, _ in rows) + 12
     k = max(0.62, min(1.0, (bh - 10) / need))
     fs = lambda n: max(9, int(round(n * k)))
@@ -304,9 +346,15 @@ def _legend(sc, box, fdoors, elsewhere, f, measure, highlight, skulls=()):
             ops.append(("pulse", ROOM, sx, sy, sw_w, sw_h))
             ops.append(("ring_rect", WALL, sx, sy, sw_w, sw_h, 2))
             ops.append(("text", TEXT, p, fs(13), tx, label_y(fs(13)), False))
+        elif kind == "stalker":
+            label, down = p
+            r = max(4, sw_h // 2 - 1)
+            ops.append(("circle", WALL, sx + sw_w // 2, y + rh // 2, r + 2))
+            ops.append(("circle", STALKER_DOWN if down else STALKER_ON, sx + sw_w // 2, y + rh // 2, r))
+            ops.append(("text", TEXT, _fit(label, fs(13), maxw, measure), fs(13), tx, label_y(fs(13)), False))
         elif kind == "skull":
-            label, dead = p
-            ops.extend(skull_shapes(sx + sw_w // 2, y + rh // 2, max(2, sw_h // 6), dead))
+            label, dead, boss = p
+            ops.extend(boss_shapes(boss, sx + sw_w // 2, y + rh // 2, max(2, sw_h // 6), dead, pictures, small=True))
             ops.append(("text", DIM if dead else TEXT, _fit(label, fs(13), maxw, measure), fs(13),
                         tx, label_y(fs(13)), False))
         elif kind == "open":

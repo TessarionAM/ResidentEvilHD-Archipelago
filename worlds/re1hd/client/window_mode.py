@@ -76,6 +76,17 @@ def find_game_window(pid: int) -> Optional[int]:
     return max(found)[1] if found else None
 
 
+def game_rect(pid: int):
+    """The game's picture on the screen, without a window's border: (x, y, width, height), or None."""
+    hwnd = find_game_window(pid) if pid else None
+    if not hwnd:
+        return None
+    r, p = wintypes.RECT(), wintypes.POINT(0, 0)
+    if not user32.GetClientRect(hwnd, ctypes.byref(r)) or not user32.ClientToScreen(hwnd, ctypes.byref(p)):
+        return None
+    return (p.x, p.y, r.right, r.bottom) if r.right > 300 and r.bottom > 200 else None
+
+
 class Borderless:
     """Keeps the game borderless-fullscreen; can put the window back the way it was."""
     def __init__(self):

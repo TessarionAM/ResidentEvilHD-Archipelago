@@ -22,8 +22,8 @@ class _Pair(list):
     """[lowest, highest], written on one line."""
 
 
-class _AmmoTable(dict):
-    """The custom ammo table, written in its own order."""
+class _Table(dict):
+    """A table written in its own order."""
 
 
 def _represent_pair(dumper, data):
@@ -37,7 +37,7 @@ def _represent_table(dumper, data):
 
 for _dumper in (yaml.Dumper, yaml.SafeDumper):
     yaml.add_representer(_Pair, _represent_pair, Dumper=_dumper)
-    yaml.add_representer(_AmmoTable, _represent_table, Dumper=_dumper)
+    yaml.add_representer(_Table, _represent_table, Dumper=_dumper)
 
 class Character(Choice):
     """The playable character. Only Jill is supported."""
@@ -74,8 +74,7 @@ class BossRush(Toggle):
     The bosses: the Crypt Crimson Head, Plant 42, Yawn in the Library, the Black Tiger, Neptune,
     Lisa Trevor at the Altar and the Tyrant in the Laboratory.
 
-    Beat the other six before the Laboratory Tyrant: once it's dead the Laboratory self-destructs
-    and there's no way back. Needs goal: complete_game."""
+    Needs goal: complete_game."""
     display_name = "Boss Rush"
 
 
@@ -93,7 +92,7 @@ class OnlyDetectedPickups(DefaultOnToggle):
 
 
 class MapChecks(DefaultOnToggle):
-    """Picking up a map is a location. You still get the map."""
+    """Picking up a map is a location. The maps themselves are items: you see a map once you receive it."""
     display_name = "Map Checks"
 
 
@@ -122,7 +121,7 @@ class EnemyChecks(Choice):
 
 
 class FilesAndNotes(Toggle):
-    """Reading each file or note for the first time is a location. You keep the file."""
+    """Picking up a file is a location. The files themselves are items: you can read one once you receive it."""
     display_name = "Files and Notes"
 
 
@@ -164,22 +163,12 @@ class RandomStartGuaranteedGun(DefaultOnToggle):
     visibility = Visibility.none
 
 
-class DangerFlashTrapWeight(Range):
-    """Old name of black_and_white_trap_weight."""
-    display_name = "Danger Flash Trap Weight (old name)"
-    range_start = 0
-    range_end = 100
-    default = 25
-    visibility = Visibility.none
 
 
 class RandomStartRoom(Choice):
     """Start a new game in a random save room instead of the Main Hall.
-    The game still begins in the Main Hall; about ten seconds in, the client moves Jill to the
-    start room. The opening scene plays the first time you walk back into the Main Hall.
-    Seeds only use a start room the game can be finished from.
 
-    off: Start in the Main Hall as normal.
+    off: The Main Hall, as normal.
     mansion_save_rooms: The Dining Room or the East Wing Storeroom.
     save_rooms: Any of those, or the Mining Area, the Cabin or the Residence Storeroom."""
     display_name = "Random Start Room"
@@ -191,7 +180,7 @@ class RandomStartRoom(Choice):
 
 class TrapPercentage(Range):
     """The percentage of filler items (spare healing items and ammo) that are replaced by traps.
-    0 to 100."""
+    0 to 100. Set a trap's weight to 0 and it never appears."""
     display_name = "Trap Percentage"
     range_start = 0
     range_end = 100
@@ -199,8 +188,7 @@ class TrapPercentage(Range):
 
 
 class DamageTrapWeight(Range):
-    """How often a trap is a Damage Trap, compared with the other traps: Jill loses health
-    (see damage_trap_amount)."""
+    """How often a trap is a Damage Trap: Jill loses health."""
     display_name = "Damage Trap Weight"
     range_start = 0
     range_end = 100
@@ -208,8 +196,7 @@ class DamageTrapWeight(Range):
 
 
 class PoisonTrapWeight(Range):
-    """How often a trap is a Poison Trap, compared with the other traps: Jill is poisoned until
-    she uses a Blue Herb."""
+    """How often a trap is a Poison Trap: Jill is poisoned."""
     display_name = "Poison Trap Weight"
     range_start = 0
     range_end = 100
@@ -217,17 +204,25 @@ class PoisonTrapWeight(Range):
 
 
 class CriticalDamageTrapWeight(Range):
-    """How often a trap is a Critical Damage Trap, compared with the other traps: Jill drops to 1
-    health. It never kills."""
+    """How often a trap is a Critical Damage Trap: Jill drops to 1 health."""
     display_name = "Critical Damage Trap Weight"
     range_start = 0
     range_end = 100
     default = 5
 
 
+class CrimsonHeadTrapWeight(Range):
+    """How often a trap is a Crimson Head Trap: a Crimson Head appears at every door of the room."""
+    display_name = "Crimson Head Trap Weight"
+    range_start = 0
+    range_end = 100
+    default = 0
+
+
+
+
 class AmmoLeakTrapWeight(Range):
-    """How often a trap is an Ammo Leak Trap, compared with the other traps: one stack of ammo in
-    the inventory or item box is lost."""
+    """How often a trap is an Ammo Leak Trap: one stack of ammo is lost."""
     display_name = "Ammo Leak Trap Weight"
     range_start = 0
     range_end = 100
@@ -236,8 +231,7 @@ class AmmoLeakTrapWeight(Range):
 
 class FunTrapPercentage(Range):
     """The percentage of the filler left after traps that is replaced by fun traps: harmless pranks
-    that don't affect the game. The Archipelago message for a fun trap appears once the prank is
-    over. 0 to 100."""
+    that don't affect the game. 0 to 100."""
     display_name = "Fun Trap Percentage"
     range_start = 0
     range_end = 100
@@ -253,8 +247,7 @@ class FakeCrashTrapWeight(Range):
 
 
 class ToBeContinuedTrapWeight(Range):
-    """How often a fun trap is To Be Continued: the screen fades to the words
-    "To Be Continued..." and then back."""
+    """How often a fun trap is To Be Continued: the screen fades to the words "To Be Continued..." and back."""
     display_name = "To Be Continued Trap Weight"
     range_start = 0
     range_end = 100
@@ -270,43 +263,15 @@ class FakeItemTrapWeight(Range):
 
 
 class FakeDeathLinkTrapWeight(Range):
-    """How often a fun trap is a Fake Death Link: a Death Link message that does nothing."""
+    """How often a fun trap is a Fake Death Link: a Death Link message that does nothing. Multiworlds only."""
     display_name = "Fake Death Link Trap Weight"
     range_start = 0
     range_end = 100
     default = 25
 
 
-class WindowShakeTrapWeight(Range):
-    """How often a fun trap is a Window Shake: the game window shakes for a moment (windowed or
-    borderless fullscreen only)."""
-    display_name = "Window Shake Trap Weight"
-    range_start = 0
-    range_end = 100
-    default = 25
-
-
-class SelfDestructTrapWeight(Range):
-    """How often a fun trap is a Self-Destruct: a fake self-destruct announcement."""
-    display_name = "Self-Destruct Trap Weight"
-    range_start = 0
-    range_end = 100
-    default = 25
-
-
-class BlackAndWhiteTrapWeight(Range):
-    """How often a fun trap is a Black and White Trap: the screen loses its colour until Jill leaves
-    the room. No damage."""
-    display_name = "Black and White Trap Weight"
-    range_start = 0
-    range_end = 100
-    default = 25
-
-
 class DoorLockRandomisation(Choice):
-    """Shuffle which key opens which door. Each key comes with as many uses as it has doors.
-    Electronic doors, lifts, ladders, the game's own one-way doors (e.g. Graveyard to Large Gallery)
-    and the doors of save rooms and boss rooms never change.
+    """Shuffle which key opens which door.
 
     disabled: The normal locks.
     mansion_only: Mansion doors, with Mansion keys (Sword, Armor, Shield, Helmet, Lock Pick).
@@ -331,6 +296,7 @@ class DoorRandomisation(Choice):
 
     Still being tested: a story scene that doesn't expect a changed door could trap Jill, so keep
     a spare save."""
+    visibility = Visibility.none     # not ready: turned off (DOOR_RANDOMISER in __init__.py), TessarionAM 2026-12-25
     display_name = "Door Randomisation"
     option_off = 0
     option_coupled = 1
@@ -341,21 +307,19 @@ class DoorRandomisation(Choice):
 class LockedDoorCount(NamedRange):
     """How many doors are locked when door_lock_randomisation is on.
 
-    vanilla: The normal number (18 with mansion_only, 24 otherwise).
+    vanilla: The normal number (19 with mansion_only, 25 otherwise).
     fewer: 25% fewer.
     more: 25% more.
-    many: 50% more.
-    Or an exact number: up to 34 with mansion_only, up to 56 with regional or full."""
+    many: 50% more."""
     display_name = "Locked Door Count"
     range_start = 0
-    range_end = 56
+    range_end = 54
     default = -1
     special_range_names = {"vanilla": -1, "fewer": -2, "more": -3, "many": -4}
 
 
 class UpsideDownTrapWeight(Range):
-    """How often a fun trap is an Upside Down Trap: the picture turns upside down until Jill leaves
-    the room. Windowed or borderless fullscreen only."""
+    """How often a fun trap is an Upside Down Trap: the picture and controls are upside down until you leave the room."""
     display_name = "Upside Down Trap Weight"
     range_start = 0
     range_end = 100
@@ -363,8 +327,7 @@ class UpsideDownTrapWeight(Range):
 
 
 class Retro1996TrapWeight(Range):
-    """How often a fun trap is a 1996 Trap: until Jill leaves the room the picture goes 4:3,
-    low resolution, with CRT scanlines. Windowed or borderless fullscreen only."""
+    """How often a fun trap is a 1996 Trap: the picture looks like an old TV until you leave the room."""
     display_name = "1996 Trap Weight"
     range_start = 0
     range_end = 100
@@ -372,8 +335,7 @@ class Retro1996TrapWeight(Range):
 
 
 class MirrorTrapWeight(Range):
-    """How often a fun trap is a Mirror Trap: the picture is mirrored left to right until Jill
-    leaves the room. Windowed or borderless fullscreen only."""
+    """How often a fun trap is a Mirror Trap: the picture and controls are mirrored until you leave the room."""
     display_name = "Mirror Trap Weight"
     range_start = 0
     range_end = 100
@@ -381,8 +343,7 @@ class MirrorTrapWeight(Range):
 
 
 class WrongDoorTrapWeight(Range):
-    """How often a fun trap is a Wrong Door: the next door leads to the Laboratory Cell
-    ("Wesker caught you!"), locked for 15 seconds, then back to where Jill was."""
+    """How often a fun trap is a Wrong Door: the next door leads to the Laboratory Cell for 15 seconds."""
     display_name = "Wrong Door Trap Weight"
     range_start = 0
     range_end = 100
@@ -391,11 +352,7 @@ class WrongDoorTrapWeight(Range):
 
 class SpecialItemPercentage(Range):
     """The percentage of filler items (spare healing items and ammo) that are replaced by special
-    items. 0 to 100.
-
-    Filler items are picked with these chances: Handgun Magazine 25%, Green Herb 25%,
-    Shotgun Shells 14%, First Aid Spray 9%, Red Herb 8%, Blue Herb 8%, Grenade Shells 4%,
-    Magnum Rounds 3%, Acid Shells 2%, Incendiary Shells 2%."""
+    items. 0 to 100."""
     display_name = "Special Item Percentage"
     range_start = 0
     range_end = 100
@@ -428,8 +385,7 @@ class StarsEmblemsRequired(Range):
 
 
 class InfiniteAmmoWeight(Range):
-    """How often a special item is Infinite Ammo, compared with the other special items:
-    the gun Jill is holding uses no ammo for 60 seconds."""
+    """How often a special item is Infinite Ammo: the gun Jill is holding uses no ammo for 60 seconds."""
     display_name = "Infinite Ammo Weight"
     range_start = 0
     range_end = 100
@@ -437,8 +393,7 @@ class InfiniteAmmoWeight(Range):
 
 
 class DefenceBundleWeight(Range):
-    """How often a special item is a Defence Bundle, compared with the other special items:
-    one Dagger and one Battery Pack."""
+    """How often a special item is a Defence Bundle: one Dagger and one Battery Pack."""
     display_name = "Defence Bundle Weight"
     range_start = 0
     range_end = 100
@@ -446,8 +401,7 @@ class DefenceBundleWeight(Range):
 
 
 class DamageTrapAmount(Range):
-    """How much health a Damage Trap takes, as a percentage of Jill's maximum health (5 to 100).
-    It always takes at least one health state."""
+    """How much health a Damage Trap takes, as a percentage of Jill's maximum health (5 to 100)."""
     display_name = "Damage Trap Amount"
     range_start = 5
     range_end = 100
@@ -455,25 +409,146 @@ class DamageTrapAmount(Range):
 
 
 class DamageTrapCanKill(Toggle):
-    """Whether a Damage Trap can kill Jill. When false, it never takes her below 1 health."""
+    """Whether a Damage Trap can kill Jill."""
     display_name = "Damage Trap Can Kill"
 
 
-class DoorSkip(Toggle):
-    """Skip the door-opening animations. You can also switch this with /doorskip in the client."""
+class TyrantStalker(Toggle):
+    """The Tyrant stalks you through the game."""
+    display_name = "Tyrant Stalker"
+
+
+class TyrantStalkerDownTime(Range):
+    """How many seconds the Tyrant stays down after you knock it down."""
+    display_name = "Tyrant Stalker Down Time"
+    range_start = 30
+    range_end = 600
+    default = 120
+
+
+class RandomArsenal(Range):
+    """How many different guns are in your seed. 0: all of them, as normal.
+
+    Any other number: that many are picked at random from the Handgun, Samurai Edge, Shotgun, Assault Shotgun,
+    Grenade Launcher, Magnum and Barry's Magnum, and the others can't be found. All ammo you find is for the guns that
+    were picked. The knives are always there, the Rocket Launchers aren't. At least one gun is one that takes ammo.
+
+    Without random_starting_inventory Jill starts with her Handgun, so it is always one of them."""
+    display_name = "Random Arsenal"
+    range_start = 0
+    range_end = 7
+    default = 0
+
+
+class RandomGunStats(Toggle):
+    """Every gun gets its own damage, clip size, fire rate and reload speed, each from 70% to 150% of normal. A gun
+    also has a 15% chance of a bonus ability, such as Extra Pierce, Vampire or Slug (shotguns).
+    The inventory shows a gun's stats, green if better and red if worse. Examine the gun to see its bonus."""
+    display_name = "Random Gun Stats"
+
+
+class ManualReload(Toggle):
+    """Guns can't be loaded in the inventory or the item box. Jill has to reload them herself, with the
+    reload button. The Grenade Launcher has no reload button in this game, so it is still loaded in the
+    inventory."""
+    display_name = "Manual Reload Only"
+
+
+class GunLicense(Toggle):
+    """Adds the Gun License to the items. Jill can't use any gun until you receive it. The Knife,
+    Daggers and Battery Packs always work, and so does the Rocket Launcher at the Heliport."""
+    display_name = "Gun License"
+
+
+class StrengthUpgrade(Toggle):
+    """Adds the Strength Upgrade to the items. Jill can't push statues, crates or furniture until you
+    receive it."""
+    display_name = "Strength Upgrade"
+
+
+class SecondStrengthUpgrade(Toggle):
+    """Adds a second Strength Upgrade to the items: with it Jill pushes everything twice as fast.
+    With strength_upgrade off there is only this one, and Jill can push from the start."""
+    display_name = "Second Strength Upgrade"
+
+
+class ClimbingGear(Toggle):
+    """Adds the Climbing Gear to the items. Jill can't climb onto or down from things, or go down
+    the long ladders, until you receive it."""
+    display_name = "Climbing Gear"
+
+
+class FirstAidTraining(Toggle):
+    """Adds First Aid Training to the items. Jill can't combine herbs until you receive it."""
+    display_name = "First Aid Training"
+
+
+class BossSouls(Toggle):
+    """Adds a soul for each of the seven bosses to the items. A boss isn't there until you receive its soul."""
+    display_name = "Boss Souls"
+
+
+# in the order the template lists them
+PUZZLES = ("laboratory_codes", "dog_statues", "armor_room", "dining_room_clock", "large_gallery", "room_003_books")
+
+
+class RandomPuzzles(OptionDict):
+    """New answers for the puzzles you set to true.
+    The first four put the answer in a file, so they need files_and_notes on."""
+    display_name = "Random Puzzles"
+    valid_keys = PUZZLES
+    default = _Table({name: False for name in PUZZLES})
+
+    @classmethod
+    def from_any(cls, data):
+        if isinstance(data, bool):                      # random_puzzles: true = all of them
+            data = {name: data for name in PUZZLES}
+        for name, on in dict(data).items():
+            if name in PUZZLES and not (isinstance(on, bool) or on in (0, 1)):
+                raise ValueError(f"random_puzzles: {name} must be true or false (got {on!r})")
+        return super().from_any({name: bool(on) for name, on in dict(data).items()})
+
+
+class HintFiles(Toggle):
+    """The files you receive, and Enrico, Kenneth, Forest and Richard, say where one of your items is.
+    The files need files_and_notes on."""
+    display_name = "Hint Files"
+
+
+class EnemyRandomiser(Choice):
+    """Shuffle the enemies.
+
+    grouped: In each room, every enemy of one kind becomes the same thing.
+    ungrouped: Every enemy is picked on its own.
+    ungrouped_bosses: As ungrouped, with extra bosses in some rooms."""
+    display_name = "Enemy Randomiser"
+    option_off = 0
+    option_grouped = 1
+    option_ungrouped = 2
+    option_ungrouped_bosses = 3
+    alias_false = 0
+    alias_true = 2
+    default = 0
+
+
+class MainHallDefence(Toggle):
+    """A zombie wave game for while you wait for items. Use the Main Hall's front door twice in a row to
+    start it or to leave. Nothing in it affects your seed."""
+    display_name = "Main Hall Defence"
+
+
+class DoorSkip(DefaultOnToggle):
+    """Skip the door-opening animations."""
     display_name = "Door Skip"
 
 
 class ItemBoxAutoSort(DefaultOnToggle):
-    """Sort the item box whenever Jill walks into a room with an item box: keys first, then other
-    story items, weapons, ammo and healing items, with matching stacks merged.
-    You can also sort it at any time with /sortbox in the client."""
+    """Sorts the item box when you walk into a room with one."""
     display_name = "Item Box Auto Sort"
 
 
-class KeyMapShortcuts(DefaultOnToggle):
-    """Shortcut buttons on the client's Key Map, one for each typewriter room. Press one and the
-    screen fades to black, then Jill is in that room. Each one unlocks once you've been there."""
+class KeyMapShortcuts(Toggle):
+    """Buttons on the client's Key Map that take Jill to a typewriter room you have been in."""
     display_name = "Key Map Shortcuts"
 
 
@@ -513,14 +588,14 @@ class CustomAmmoAmounts(OptionDict):
     Magnum Rounds: [1, 2]"""
     display_name = "Custom Ammo Amounts"
     valid_keys = AMMO_NAMES
-    default = _AmmoTable({"Handgun Magazine": _Pair([1, 15]), "Shotgun Shells": _Pair([1, 6]),
+    default = _Table({"Handgun Magazine": _Pair([1, 15]), "Shotgun Shells": _Pair([1, 6]),
                           "Grenade Shells": _Pair([1, 6]), "Magnum Rounds": _Pair([1, 6]),
                           "Acid Shells": _Pair([1, 6]), "Incendiary Shells": _Pair([1, 6])})
 
     @classmethod
     def from_any(cls, data):
-        # the default is an _AmmoTable (only for the template layout); Archipelago only takes a dict
-        if isinstance(data, _AmmoTable):
+        # the default is an _Table (only for the template layout); Archipelago only takes a dict
+        if isinstance(data, _Table):
             data = {key: list(value) for key, value in data.items()}
         return super().from_any(data)
 
@@ -539,8 +614,7 @@ class CustomAmmoAmounts(OptionDict):
 
 
 class ItemBoxAnywhere(Choice):
-    """Open the item box without being at one: press F7, use item_box_button, or type /itembox in
-    the client. The logic counts these rooms as places your received items can be taken from.
+    """Open the item box without being at one, with F7 or item_box_button.
 
     save_rooms: In any room with a typewriter.
     off: Only at item boxes.
@@ -553,11 +627,9 @@ class ItemBoxAnywhere(Choice):
 
 
 class GameResolution(Choice):
-    """The resolution the game draws at. It's written to the game's config.ini and used the next
-    time the game starts. A resolution higher than your monitor's is skipped.
+    """The resolution the game draws at, from the next time the game starts.
 
-    keep: Don't change the game's setting.
-    1080p, 1440p, 4k: That resolution."""
+    keep: Don't change the game's setting."""
     display_name = "Game Resolution"
     option_keep = 0
     option_1080p = 1
@@ -586,14 +658,13 @@ class ItemBoxButton(Choice):
 
 
 class BorderlessFullscreen(Toggle):
-    """Run the game in borderless fullscreen so Archipelago messages can appear on top of it.
-    Set the game itself to windowed mode. You can also switch this with /borderless in the client."""
+    """Run the game in borderless fullscreen, so Archipelago messages can appear on top of it.
+    Set the game itself to windowed mode."""
     display_name = "Borderless Fullscreen"
 
 
 class Autosave(Toggle):
-    """Save automatically, with no Ink Ribbon needed, whenever Jill walks into a save room.
-    The Ink Ribbons in the starting item box are swapped for a random item."""
+    """Save automatically, with no Ink Ribbon needed, when Jill walks into a save room."""
     display_name = "Autosave in Save Rooms"
 
 
@@ -607,9 +678,7 @@ class AutosaveSlot(Range):
 
 
 class AutoloadAfterDeath(Toggle):
-    """After Jill dies, the client loads your autosave by itself as soon as the title screen's
-    menu appears, putting you back in the last save room you walked into.
-    Needs autosave, and only works once the client has autosaved at least once in this seed."""
+    """After Jill dies, load your autosave by itself. Needs autosave."""
     display_name = "Autoload After Death"
 
 
@@ -645,21 +714,18 @@ class RE1HDOptions(PerGameCommonOptions):
     stars_emblems_required: StarsEmblemsRequired
     random_start_guaranteed_weapon: RandomStartGuaranteedWeapon
     random_start_guaranteed_gun: RandomStartGuaranteedGun
-    danger_flash_trap_weight: DangerFlashTrapWeight
     random_start_room: RandomStartRoom
     trap_percentage: TrapPercentage
     damage_trap_weight: DamageTrapWeight
     poison_trap_weight: PoisonTrapWeight
     critical_damage_trap_weight: CriticalDamageTrapWeight
     ammo_leak_trap_weight: AmmoLeakTrapWeight
+    crimson_head_trap_weight: CrimsonHeadTrapWeight
     fun_trap_percentage: FunTrapPercentage
     fake_crash_trap_weight: FakeCrashTrapWeight
     to_be_continued_trap_weight: ToBeContinuedTrapWeight
     fake_item_trap_weight: FakeItemTrapWeight
     fake_death_link_trap_weight: FakeDeathLinkTrapWeight
-    window_shake_trap_weight: WindowShakeTrapWeight
-    self_destruct_trap_weight: SelfDestructTrapWeight
-    black_and_white_trap_weight: BlackAndWhiteTrapWeight
     wrong_door_trap_weight: WrongDoorTrapWeight
     upside_down_trap_weight: UpsideDownTrapWeight
     retro_1996_trap_weight: Retro1996TrapWeight
@@ -675,6 +741,21 @@ class RE1HDOptions(PerGameCommonOptions):
     death_link: DeathLink
     death_link_effect: DeathLinkEffect
     door_skip: DoorSkip
+    tyrant_stalker: TyrantStalker
+    tyrant_stalker_down_time: TyrantStalkerDownTime
+    enemy_randomiser: EnemyRandomiser
+    main_hall_defence: MainHallDefence
+    random_arsenal: RandomArsenal
+    random_gun_stats: RandomGunStats
+    manual_reload: ManualReload
+    gun_license: GunLicense
+    strength_upgrade: StrengthUpgrade
+    second_strength_upgrade: SecondStrengthUpgrade
+    climbing_gear: ClimbingGear
+    first_aid_training: FirstAidTraining
+    boss_souls: BossSouls
+    random_puzzles: RandomPuzzles
+    hint_files: HintFiles
     item_box_auto_sort: ItemBoxAutoSort
     key_map_shortcuts: KeyMapShortcuts
     item_box_anywhere: ItemBoxAnywhere
@@ -697,20 +778,25 @@ OPTION_GROUPS = [
     OptionGroup("Victory Conditions", [Goal, BossRush]),
     OptionGroup("Locations", [MapChecks, FirstRoomEntries, FilesAndNotes]),
     OptionGroup("Items", [ReceivedItemDestination, StartWithSwordKey, RandomStartingInventory,
-                          RandomStartGuaranteedWeapon, AmmoAmounts, CustomAmmoAmounts,
+                          RandomStartGuaranteedWeapon, RandomArsenal, RandomGunStats, ManualReload, AmmoAmounts, CustomAmmoAmounts,
                           SpecialItemPercentage, InfiniteAmmoWeight, DefenceBundleWeight]),
     OptionGroup("Stars Emblems", [StarsEmblems, StarsEmblemsPercentage, StarsEmblemsRequired]),
+    OptionGroup("Abilities and Souls", [GunLicense, StrengthUpgrade, SecondStrengthUpgrade, ClimbingGear,
+                                              FirstAidTraining, BossSouls]),
+    OptionGroup("Puzzles", [RandomPuzzles]),
+    OptionGroup("Hints", [HintFiles]),
     OptionGroup("Start Room", [RandomStartRoom]),
-    OptionGroup("Doors", [DoorLockRandomisation, LockedDoorCount, DoorRandomisation]),
+    OptionGroup("Enemies", [TyrantStalker, TyrantStalkerDownTime, EnemyRandomiser, MainHallDefence]),
+    OptionGroup("Doors", [DoorLockRandomisation, LockedDoorCount]),
     OptionGroup("Death Link", [DeathLink, DeathLinkEffect]),
     OptionGroup("Quality of Life", [ItemBoxAutoSort, ItemBoxAnywhere, ItemBoxButton, KeyMapShortcuts,
                                     DoorSkip, Autosave, AutosaveSlot, AutoloadAfterDeath, BorderlessFullscreen,
                                     GameResolution]),
     OptionGroup("Traps", [TrapPercentage, DamageTrapWeight, PoisonTrapWeight, CriticalDamageTrapWeight,
-                          AmmoLeakTrapWeight, DamageTrapAmount, DamageTrapCanKill]),
+                          AmmoLeakTrapWeight, CrimsonHeadTrapWeight, DamageTrapAmount, DamageTrapCanKill]),
     OptionGroup("Fun Traps", [FunTrapPercentage, FakeCrashTrapWeight, ToBeContinuedTrapWeight, FakeItemTrapWeight,
-                              FakeDeathLinkTrapWeight, WindowShakeTrapWeight, SelfDestructTrapWeight,
-                              BlackAndWhiteTrapWeight, WrongDoorTrapWeight, UpsideDownTrapWeight,
+                              FakeDeathLinkTrapWeight,
+                              WrongDoorTrapWeight, UpsideDownTrapWeight,
                               Retro1996TrapWeight, MirrorTrapWeight]),
 ]
 

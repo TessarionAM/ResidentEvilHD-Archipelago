@@ -31,10 +31,12 @@ import time
 from typing import Dict, Optional
 
 from . import hd_versions as hv
+from .scene_saves import SCENE, STATE as SCENE_STATE
 
-MAGIC = b"RE1HDAS9"           # v2: "call a game function"; v4: item box anywhere; v5: menu mode 5; v6: call arguments;
+MAGIC = b"RE1HDASA"           # v2: "call a game function"; v4: item box anywhere; v5: menu mode 5; v6: call arguments;
                                # v7: calls that wait until Jill can move (IN_CONTROL); v8: call result (eax) kept;
                                # v9: autosave starts only while Jill can move (WAIT_CONTROL)
+                               # vA: and never while a scene is playing (scene_saves.py)
 OLD_MAGICS = (b"RE1HDAS1", b"RE1HDAS2", b"RE1HDAS3", b"RE1HDAS4", b"RE1HDAS5")   # an older client's routine: chained through, not reused
 
 # Rooms the game itself names in a save (from 0x490B90): stage*0x100 + room.
@@ -55,6 +57,7 @@ ADDR: Dict[str, Dict[str, int]] = {
         "examine_hook": 0x004F2E97, "examine": 0x0047FE80, "execute_trigger": 0x0046B420,
         "open_menu": 0x004F6F60, "menu_ptr": 0x00CF30D8, "set_state_bit": 0x004EE130,
         "play_se": 0x004E0C40, "sound_ptr": 0x00D5971C,
+        "door_message": 0x004F64E0, "unit_pause": 0x004E4390, "spawn_entry": 0x0047F340, "load_enemy_se": 0x004E2E70,
     },
 }
 # Game functions the client may ask the routine to call (thiscall, no arguments), with their
@@ -89,7 +92,12 @@ ADDR: Dict[str, Dict[str, int]] = {
 #   pack is used and the other count is 0 too (0x6AA008, end of the defence routine 0x6A9E80).
 #   Found 2026-12-15 from the code dump: the defence routine only decrements the count when it is
 #   above 0 (0x6A9F57), so an item left equipped with a count of 0 never runs out.
-CALLABLE = {"remove_weapon": bytes.fromhex("568bf18b0d842ecf00"),
+CALLABLE = {# door_message (0x4F64E0, thiscall on [0xCF30D8], 1 arg = text number, ret 4): client/note_box.py
+            "door_message": bytes.fromhex("51535556578d4424108bf16a0050"),
+            # unit_pause (0x4E4390, thiscall on [0xD59380], 2 args (group, on), ret 8): what a message (group 4) or
+            # the inventory / item box (group 1) holds still while it is open. client/note_box.py
+            "unit_pause": bytes.fromhex("51568bf1807e1c007509"),
+            "remove_weapon": bytes.fromhex("568bf18b0d842ecf00"),
             "remove_defense": bytes.fromhex("568bf18b0d842ecf0085c974"),
             # equip_defense (0x6AC030, thiscall on Jill, 1 arg = type, ret 4): the game's own "equip
             # this defensive item" request (+0x1D48 = type, +0x1530 |= 0x20); Jill's next update
@@ -99,7 +107,18 @@ CALLABLE = {"remove_weapon": bytes.fromhex("568bf18b0d842ecf00"),
             "weapon_arc": bytes.fromhex("568bf18b0d842ecf00e8"),
             "loader_ready": bytes.fromhex("51538bd9b001565733ff"),
             "queue_weapon": bytes.fromhex("8b442404898140 1d00008b442408".replace(" ", "")),
-            "play_se": bytes.fromhex("8b442404538bd9558bac83f0c60500")}
+            "play_se": bytes.fromhex("8b442404538bd955"),       # the next instruction is box_sound.py's hook
+            # spawn_entry (0x47F340, thiscall, 2 args (pattern, entry), ret 8): the game's own
+            # "create one enemy from the room's enemy list" (ecx = sEnemyManager+0x20, whose +4 is
+            # the room's rEnemySet). Returns the new enemy, or [ecx+8] if nothing was made. Used by
+            # the stalker (client/stalker.py) on a one-entry list of our own. Found 2026-12-17.
+            "spawn_entry": bytes.fromhex("55568bf1578b4e0485c90f84"),
+            # load_enemy_se (0x4E2E70, thiscall on the sound system [0xD5971C], 1 arg = enemy type,
+            # ret 4): the game keeps ONE enemy sound set per room ("Enemy SE Resource" +0x5C6F8,
+            # mLoadSeEnemyID +0x5C700); this picks it by enemy type (table 0xC2F17C), loading only
+            # when the slot is empty. Room scripts call it (0x4A4235...). The stalker uses it so its
+            # own sounds play (TessarionAM 2026-12-17: "sometimes the audio doesn't come through").
+            "load_enemy_se": bytes.fromhex("8b44240483ec4483f8335356")}
 
 # Item box anywhere. v0.6.7 queued the box's game event from the late-update hook; v0.6.8 ran a
 # fake type-12 trigger through ExecuteTrigger in place of the trigger scan. Both crashed: the game
@@ -250,6 +269,8 @@ def box_stub_code(base: int, a: Dict[str, int], chain_to: Optional[int] = None) 
     asm.raw(b"\x8B\x35" + i32(a["inv_ptr"]))                # mov esi,[inv_ptr]
     asm.raw(b"\x85\xF6")                                    # test esi,esi
     asm.rel32(b"\x0F\x84", "notyet")
+    asm.raw(b"\xF7\x46" + bytes([SCENE_STATE]) + i32(SCENE))   # test [esi+0x2C],scene
+    asm.rel32(b"\x0F\x85", "notyet")                        # a scene is playing: wait
     asm.raw(b"\x83\xBE" + i32(SAVE_OBJECT + STATE) + b"\x00")   # cmp [esi+state],0
     asm.rel32(b"\x0F\x85", "notyet")                        # a save is running: wait
     asm.raw(b"\xA1" + i32(a["savedata_singleton"]))         # mov eax,[storage]
@@ -459,12 +480,27 @@ class Autosaver:
         func = self.a[name]
         if self.conn.read_bytes(func, len(CALLABLE[name])) != CALLABLE[name]:
             raise AutosaveError(f"Unexpected game code at {name}; not calling it.")
+        self._request(func, this, args, in_control)
+
+    def request_call_at(self, func: int, expected: bytes, this: int, args=(), in_control: bool = False):
+        """Like request_call, for code the client wrote itself (client/filters.py): the bytes at func
+        must be exactly `expected`, so only our own checked routine is ever called."""
+        if not func or not this or len(args) > 3 or not expected:
+            raise AutosaveError("Not allowed.")
+        if self.conn.read_bytes(func, len(expected)) != expected:
+            raise AutosaveError("Unexpected code at our own routine; not calling it.")
+        self._request(func, this, args, in_control)
+
+    def _request(self, func: int, this: int, args, in_control: bool):
+        if in_control and self.box_hook_error:
+            raise AutosaveError(f"Can't wait for player control: {self.box_hook_error}")
         if not self.call_ready():
             raise AutosaveError("Another call is still running.")
         a = list(args) + [0] * (3 - len(args))
         self.conn.write_bytes(self.cave + D_CALL_ARGS, struct.pack("<III", *[v & 0xFFFFFFFF for v in a]))
         self.conn.write_bytes(self.cave + D_CALL_THIS, struct.pack("<I", this))
         self.conn.write_bytes(self.cave + D_CALL_FUNC, struct.pack("<I", func))
+        self.last_func = func
         if in_control:
             self.in_control_since = time.time()
         self.conn.write_bytes(self.cave + D_CALL_FLAG, struct.pack("<I", IN_CONTROL if in_control else REQUESTED))

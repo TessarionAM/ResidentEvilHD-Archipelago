@@ -104,6 +104,52 @@ READABLE = {0x02, 0x04, 0x08, 0x20, 0x40, 0x80}
 STILL_ACTIVE = 259
 
 
+def exit_meaning(code: int) -> str:
+    """What the game's exit code says about a crash."""
+    if code == 0:
+        return "closed normally"
+    if code == 1:
+        return "the game closed itself after its own error message, or was ended by Windows"
+    if code >= 0xC0000000:
+        return "a crash inside the game or a driver; Windows keeps a record of it"
+    return "unknown"
+
+
+def error_box_text(pid: Optional[int]) -> Optional[str]:
+    """The text of a Windows message box the game is showing ("Fatal error. Failed open file ..."), or
+    None. Only looks at windows of that one process; clicks nothing."""
+    if kernel32 is None or not pid:
+        return None
+    user32 = ctypes.WinDLL("user32")
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    found = []
+
+    def text_of(hwnd) -> str:
+        # WM_GETTEXT: GetWindowText can't read a text control in another program. Gives up after
+        # 0.2 s, so a hung game never holds the client up.
+        buf = ctypes.create_unicode_buffer(1024)
+        user32.SendMessageTimeoutW(wintypes.HWND(hwnd), 0x000D, ctypes.c_size_t(1024), buf, 0x0002, 200, None)
+        return buf.value
+
+    def child(hwnd, _l):
+        found.append(text_of(hwnd))
+        return True
+
+    def top(hwnd, _l):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(owner))
+        if owner.value == pid:
+            cls = ctypes.create_unicode_buffer(32)
+            user32.GetClassNameW(wintypes.HWND(hwnd), cls, 32)
+            if cls.value == "#32770":                       # a Windows dialog / message box
+                found.append(text_of(hwnd))
+                user32.EnumChildWindows(wintypes.HWND(hwnd), proc(child), 0)
+        return True
+    user32.EnumWindows(proc(top), 0)
+    lines = [t.strip() for t in found if t.strip() and t.strip() not in ("OK", "&OK")]
+    return " | ".join(lines) or None
+
+
 def _win_error(what: str) -> ProcessError:
     code = ctypes.get_last_error()
     return ProcessError(f"{what} failed (Windows error {code}: {ctypes.FormatError(code).strip()})")
@@ -147,6 +193,9 @@ def find_module(pid: int, module_name: str):
 _SAID_NOT_RUNNING: dict = {}     # log "not running" once, not 10 times a second
 
 
+LOGGED = 32          # bytes of a write that go in the log: enough to follow it, never a whole picture of the game
+
+
 class ProcessConnection:
     """Access to a running Windows process. Read-only unless writable=True."""
 
@@ -166,7 +215,7 @@ class ProcessConnection:
             return False
         code = wintypes.DWORD()
         if not kernel32.GetExitCodeProcess(self.handle, ctypes.byref(code)) or code.value != STILL_ACTIVE:
-            log.info("%s has exited.", self.exe_name)
+            log.info("%s has exited (code %#x: %s).", self.exe_name, code.value, exit_meaning(code.value))
             self.disconnect()
             return False
         return True
@@ -226,11 +275,17 @@ class ProcessConnection:
                 break
 
     def read_bytes(self, address: int, size: int) -> bytes:
-        if not self.is_connected():
+        # (2026-12-22: "is it still running" is only asked when a read fails - asking before every
+        # read doubled the calls to Windows; reading a program that has closed always fails.)
+        if not self.handle:
             raise ProcessError("Not connected to the game.")
         buf = (ctypes.c_ubyte * size)()
         got = ctypes.c_size_t(0)
         if not kernel32.ReadProcessMemory(self.handle, ctypes.c_void_p(address), buf, size, ctypes.byref(got)):
+            error = ctypes.get_last_error()
+            if not self.is_connected():
+                raise ProcessError("Not connected to the game.")
+            ctypes.set_last_error(error)
             raise _win_error(f"Reading 0x{address:08X} (+{size})")
         if got.value != size:
             raise ProcessError(f"Short read at 0x{address:08X}: wanted {size}, got {got.value}")
@@ -250,7 +305,8 @@ class ProcessConnection:
             raise _win_error(f"Writing 0x{address:08X} (+{len(data)})")
         if done.value != len(data):
             raise ProcessError(f"Short write at 0x{address:08X}: wanted {len(data)}, wrote {done.value}")
-        log.info("WROTE 0x%08X (+%d) <- %s", address, len(data), data.hex(" "))
+        log.info("WROTE 0x%08X (+%d) <- %s%s", address, len(data), data[:LOGGED].hex(" "),
+                 " ..." if len(data) > LOGGED else "")
 
     def write_code(self, address: int, data: bytes) -> None:
         """Write over the game's CODE (read-only pages): unprotect, write, restore, flush.

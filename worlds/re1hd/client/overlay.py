@@ -33,9 +33,17 @@ KEY = "#010203"            # this colour is made fully transparent
 SCREEN = "__screen__"      # queue marker for show_screen
 EXCLUDE = "__exclude__"    # queue marker for exclude_from_capture
 FLASH = "__flash__"        # queue marker for show_flash
+HUD = "__hud__"            # queue marker for set_hud
+TRACKER = "__tracker__"    # queue marker for the Items tracker windows (tracker_window.py)
+BANNER = "__banner__"      # queue marker for show_banner
+BOARD = "__board__"        # queue marker for show_results
+BANNER_FONT = ("Times New Roman", 72, "bold italic")
+BANNER_SECONDS = 3.0
+HUD_FONT = ("Segoe UI", 20, "bold")
 SCREEN_FONT = ("Times New Roman", 54, "italic")
 SCREEN_SMALL = ("Times New Roman", 22, "italic")
 FADE_SECONDS = 0.8
+RESULT_SECONDS = 16
 
 
 # ---------- text (pure, tested) ----------
@@ -161,12 +169,46 @@ def _make_click_through(hwnd: int) -> None:
         pass
 
 
+def _look_file():
+    from Utils import user_path
+    return user_path("re1hd_tracker.json")
+
+
+def _load_look() -> dict:
+    """The Items tracker's own window: opacity in percent, place as tkinter writes it (WxH+X+Y)."""
+    import json
+    import re
+    look = {"opacity": 100, "place": "290x800+40+40", "maps": True, "files": True}
+    try:
+        with open(_look_file(), encoding="utf-8") as f:
+            saved = json.load(f)
+        look["opacity"] = min(100, max(0, int(saved["opacity"])))
+        if re.fullmatch(r"\d{2,4}x\d{2,4}\+-?\d{1,5}\+-?\d{1,5}", saved["place"]):
+            look["place"] = saved["place"]
+        for k in ("maps", "files"):
+            look[k] = bool(saved.get(k, True))
+    except Exception:
+        pass
+    return look
+
+
+def _save_look(look: dict) -> None:
+    import json
+    try:
+        with open(_look_file(), "w", encoding="utf-8") as f:
+            json.dump(look, f)
+    except Exception:
+        pass
+
+
 class Overlay:
     def __init__(self, enabled: bool = True):
         self.enabled = enabled
         self.q: "queue.Queue[tuple]" = queue.Queue()
         self.thread: Optional[threading.Thread] = None
         self.failed = False
+        self.popped_out = False                  # the Items tracker's own window is open
+        self.tracker_look = _load_look()         # its opacity and place, kept between starts
 
     def start(self) -> None:
         if not self.enabled or self.thread or sys.platform != "win32":
@@ -197,6 +239,48 @@ class Overlay:
         """Fallback for the Critical Damage Trap's danger flash (vignette.py is the real one): red frame pulsing ~5 s."""
         if self.enabled and not self.failed:
             self.q.put((time.time(), FLASH, kind))
+
+    def set_hud(self, text: Optional[str]) -> None:
+        """A line that stays on screen (top right) until changed or cleared with None - the Main
+        Hall defence points (2026-12-18)."""
+        if self.enabled and not self.failed and text != getattr(self, "_hud", None):
+            self._hud = text
+            self.q.put((time.time(), HUD, text))
+
+    def show_results(self, title: str, rows) -> None:
+        """The Main Hall defence's results, in the middle of the screen for a while."""
+        if self.enabled and not self.failed:
+            self.q.put((time.time(), BOARD, (title, rows)))
+
+    def show_banner(self, text: str) -> None:
+        """Big text in the middle of the screen for a few seconds, no background (Main Hall defence
+        round number)."""
+        if self.enabled and not self.failed:
+            self.q.put((time.time(), BANNER, text))
+
+    def tracker(self, what: str, *value) -> None:
+        """The Items tracker outside the client: ("data", parts, pixels), ("popout", on), ("beside", rect)."""
+        if not self.failed and (self.thread is not None or value[0]):
+            if self.thread is None and sys.platform == "win32":     # /overlay off: the window still works
+                self.thread = threading.Thread(target=self._run, name="RE1HD overlay", daemon=True)
+                self.thread.start()
+            self.q.put((time.time(), TRACKER, (what,) + value))
+
+    def tracker_opacity(self, percent: int) -> None:
+        """The black behind the Items tracker's windows: 100 = solid (the slider on the Items tab)."""
+        self.tracker_look["opacity"] = percent
+        _save_look(self.tracker_look)
+        if self.thread is not None:
+            self.tracker("opacity", percent)
+
+    def tracker_show(self, what: str, on: bool) -> None:
+        """what: "maps" or "files" on the Items tracker."""
+        self.tracker_look[what] = on
+        _save_look(self.tracker_look)
+
+    def _tracker_moved(self, place: str) -> None:
+        self.tracker_look["place"] = place
+        _save_look(self.tracker_look)
 
     def stop(self) -> None:
         self.q.put(None)
@@ -240,7 +324,7 @@ class Overlay:
                     h = ctypes.windll.user32.GetParent(top.winfo_id()) or top.winfo_id()
                 except Exception:
                     return
-                windows.append(h)
+                windows[:] = windows[-60:] + [h]
                 if excluded[0]:
                     affinity(h, True)
             import tkinter.font as tkfont
@@ -333,6 +417,134 @@ class Overlay:
                     top.after(int(when * 1000), set_alpha, a)
                 top.after(int((steps[-1][0] + 0.2) * 1000), top.destroy)
 
+            trackers = [None]
+
+            def on_top():
+                """The messages are always the front window (TessarionAM 2026-12-24: a line was behind the tracker). While
+                a trap turns the picture, its window lies over the game: the trackers go in front of it first."""
+                if excluded[0] and trackers[0] is not None:
+                    for pane in trackers[0].panes():
+                        for top in pane.tops:
+                            top.lift()
+                for top in (root, hud_win[0]):
+                    if top is not None:
+                        top.attributes("-topmost", True)
+                        top.lift()
+
+            def tracker_window(entry):
+                if trackers[0] is None:
+                    from .tracker_window import TrackerWindows
+
+                    def through(top):
+                        try:
+                            import ctypes
+                            _make_click_through(ctypes.windll.user32.GetParent(top.winfo_id()) or top.winfo_id())
+                        except Exception:
+                            pass
+                    trackers[0] = TrackerWindows(tk, root, through, self._tracker_moved, dict(self.tracker_look),
+                                                 on_top, own)
+                getattr(trackers[0], entry[0])(*entry[1:])
+                on_top()
+
+            hud_win = [None, None]                # (Toplevel, Canvas)
+            results = [None]                      # the results' two windows
+
+            def board(title, rows):
+                """The Main Hall defence's results: a dark panel with a title and rows (name left, value right)."""
+                from .tracker_window import Pane
+                if results[0] is not None:
+                    results[0].close()
+                wide, line = 560, 40
+                tall = line * (len(rows) + 2)
+                x, y = (root.winfo_screenwidth() - wide) // 2, (root.winfo_screenheight() - tall) // 2
+                pane = results[0] = Pane(tk, root, f"{wide}x{tall}+{x}+{y}", 0.8, on_top)
+                pane.back.update_idletasks()
+                for top in pane.tops:
+                    try:
+                        import ctypes
+                        _make_click_through(ctypes.windll.user32.GetParent(top.winfo_id()) or top.winfo_id())
+                    except Exception:
+                        pass
+                    own(top)
+                c = pane.canvas
+                c.create_text(wide // 2, line * 0.8, text=title, font=("Segoe UI", -int(line * 0.72), "bold"),
+                              fill="#ffe08a")
+                for n, (name, value) in enumerate(rows):
+                    at, font = line * (n + 2), ("Segoe UI", -int(line * 0.56), "bold")
+                    c.create_text(14, at, text=name, anchor="w", font=font, fill="#ffffff")
+                    c.create_text(wide - 14, at, text=value, anchor="e", font=font, fill="#ffffff")
+
+                def over():
+                    if results[0] is pane:
+                        results[0] = None
+                        pane.close()
+                root.after(RESULT_SECONDS * 1000, over)
+
+            banners = {}                          # row -> its window
+
+            def banner(text):
+                # one below the other (TessarionAM 2026-12-24: "some text that overlayed on top of each other ... as
+                # round 5 started": Insta-Kill from the last zombie, and the new round's number)
+                row = next(n for n in range(len(banners) + 1) if n not in banners)
+                top = banners[row] = tk.Toplevel(root)
+                top.overrideredirect(True)
+                top.attributes("-topmost", True)
+                top.attributes("-transparentcolor", KEY)
+                top.configure(bg=KEY)
+                w, h = 900, 140
+                sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+                top.geometry(f"{w}x{h}+{(sw - w) // 2}+{sh // 3 - h // 2 + row * 110}")
+                c = tk.Canvas(top, width=w, height=h, bg=KEY, highlightthickness=0)
+                c.pack()
+                top.update_idletasks()
+                try:
+                    import ctypes
+                    hh = ctypes.windll.user32.GetParent(top.winfo_id()) or top.winfo_id()
+                    _make_click_through(hh)
+                except Exception:
+                    pass
+                own(top)
+                for dx, dy in ((-3, 0), (3, 0), (0, -3), (0, 3), (3, 3)):
+                    c.create_text(w // 2 + dx, h // 2 + dy, text=text, font=BANNER_FONT, fill="#000001")
+                c.create_text(w // 2, h // 2, text=text, font=BANNER_FONT, fill="#b01010")
+                def over():
+                    banners.pop(row, None)
+                    top.destroy()
+                root.after(int(BANNER_SECONDS * 1000), over)
+
+            def hud(text):
+                """Persistent line, top right; None hides it."""
+                if text is None:
+                    if hud_win[0] is not None:
+                        hud_win[0].destroy()
+                        hud_win[0] = hud_win[1] = None
+                    return
+                if hud_win[0] is None:
+                    top = tk.Toplevel(root)
+                    top.overrideredirect(True)
+                    top.attributes("-topmost", True)
+                    top.attributes("-transparentcolor", KEY)
+                    top.configure(bg=KEY)
+                    w = 1000
+                    top.geometry(f"{w}x56+{root.winfo_screenwidth() - w - 30}+30")
+                    c = tk.Canvas(top, width=w, height=56, bg=KEY, highlightthickness=0)
+                    c.pack()
+                    top.update_idletasks()
+                    try:
+                        import ctypes
+                        h = ctypes.windll.user32.GetParent(top.winfo_id()) or top.winfo_id()
+                        _make_click_through(h)
+                    except Exception:
+                        pass
+                    own(top)
+                    hud_win[0], hud_win[1] = top, c
+                c = hud_win[1]
+                c.delete("all")
+                w = int(c.cget("width"))
+                for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2), (2, 2)):
+                    c.create_text(w - 10 + dx, 8 + dy, text=text, anchor="ne", font=HUD_FONT, fill="#000001")
+                c.create_text(w - 10, 8, text=text, anchor="ne", font=HUD_FONT, fill="#ffe08a")
+
             def tick():
                 now = time.time()
                 try:
@@ -347,10 +559,29 @@ class Overlay:
                         if entry[1] == FLASH:
                             flash(entry[2])
                             continue
+                        if entry[1] == TRACKER:
+                            try:
+                                tracker_window(entry[2])
+                            except Exception:      # never the messages' problem
+                                log.warning("The Items window failed", exc_info=True)
+                            continue
+                        if entry[1] == BOARD:
+                            try:
+                                board(*entry[2])
+                            except Exception:
+                                log.warning("The Main Hall defence's board failed", exc_info=True)
+                            continue
+                        if entry[1] == BANNER:
+                            banner(entry[2])
+                            continue
+                        if entry[1] == HUD:
+                            hud(entry[2])
+                            continue
                         if entry[1] == EXCLUDE:
                             excluded[0] = entry[2]
                             for h in windows:
                                 affinity(h, entry[2])
+                            on_top()
                             continue
                         lines.append(entry)
                 except queue.Empty:
@@ -358,14 +589,16 @@ class Overlay:
                 lines[:] = [e for e in lines if now - e[0] < SHOW_SECONDS][-MAX_LINES:]
                 if now - last_lift[0] > 0.5:         # stay above other always-on-top windows
                     last_lift[0] = now
-                    root.attributes("-topmost", True)
-                    root.lift()
+                    on_top()
                 # 2026-12-16 (TessarionAM: messages flickered): the canvas was cleared and redrawn
                 # 10 times a second; now only when the lines shown change.
                 key = [(e[0], e[1]) for e in lines]
+                wait = 15 if trackers[0] is not None and trackers[0].side else 100     # quick to go, beside the inventory
                 if key == drawn[0]:
-                    root.after(100, tick)
+                    root.after(wait, tick)
                     return
+                if len(key) > len(drawn[0] or ()):
+                    on_top()
                 drawn[0] = key
                 canvas.delete("all")
                 rows = []
@@ -381,7 +614,7 @@ class Overlay:
                         canvas.create_text(x, y, text=part, anchor="nw", font=FONT,
                                            fill=colour or TEXT_COLOUR.get(kind, "#ffffff"))
                         x += measure(part)
-                root.after(100, tick)
+                root.after(wait, tick)
 
             tick()
             root.mainloop()

@@ -26,20 +26,21 @@ LOGIC_ROOM: Dict[str, Optional[str]] = {
     "Large Art Room": "Large Art & Mirror Rooms",
     "Mirror Room": "Large Art & Mirror Rooms",
     "Secret Passage (1F)": None,
-    "Hidden Wardrobe": None,
-    "Aqua Ring Exit": None,
+    # (Hidden Wardrobe is a logic room since 2026-12-20: the Closet Key)
+    # the Exit is reached from the Storage (its door to the Entry opens from this side only)
+    "Aqua Ring Exit": "Aqua Ring Storage",
     "Residence Medical Room": None,
     "Room 003 Bathroom": None,
     "Surgeon's Room": None,
 }
 # Game room numbers of map-only rooms (BhdTool's rooms.json), so Jill can be shown in them.
 MAP_ONLY_NUMBERS: Dict[str, int] = {
-    "Hidden Wardrobe": 0x11C,
     "Residence Medical Room": 0x409,
     "Room 003 Bathroom": 0x40B,
+    "Aqua Ring Exit": 0x40D,           # the far part of the Aqua Ring Entry room
 }
 # Rooms that share one logic room: only this one carries the status badge.
-BADGE_HOLDER = {"Large Art & Mirror Rooms": "Large Art Room"}
+BADGE_HOLDER = {"Large Art & Mirror Rooms": "Large Art Room", "Aqua Ring Storage": "Aqua Ring Storage"}
 
 
 def logic_room(name: str) -> Optional[str]:
