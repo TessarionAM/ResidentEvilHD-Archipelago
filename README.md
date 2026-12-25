@@ -6,7 +6,9 @@ for you by other players are delivered straight into the game while you play. No
 mods are needed.
 
 Supports Jill on Normal difficulty, for the whole game.
-[Discord](https://discord.gg/gqPp8NpquU).
+
+You can follow this project and suggest bugs over in the Unofficial Archipelago [Discord](https://discord.gg/ZXMSrpJt2).
+You can also follow the discord over in the games own [Discord](https://discord.gg/gqPp8NpquU).
 
 ## Features
 
