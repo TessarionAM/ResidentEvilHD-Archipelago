@@ -34,7 +34,7 @@ game: Resident Evil HD Remaster
 requires:
   version: 0.6.7 # Version of Archipelago required for this yaml to work as expected.
   game:
-    Resident Evil HD Remaster: 0.9.36 # Version of the world required for this yaml to work as expected.
+    Resident Evil HD Remaster: 0.9.37 # Version of the world required for this yaml to work as expected.
 
 Resident Evil HD Remaster:
   ################

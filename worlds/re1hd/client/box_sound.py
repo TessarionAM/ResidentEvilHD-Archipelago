@@ -6,6 +6,9 @@ The lid opening, the lid closing and an item being moved are sounds 33h, 34h and
 So every room also loads the Mansion Drug Room's sounds (150 KB; r100, a box room), in the list the game makes of what a
 room needs (0x48CA65), and it goes with the room like the rest. While a box opened by the client is open, those three
 sounds are taken from there (0x4E0C48); every other sound stays the room's.
+
+Only in the room the box was opened in (crash 2026-12-25 13:43: a shortcut with the box still open, then the lid's sound
+from the file of the room Jill had left, 0x7C210E). The routine itself compares the room's own sound file.
 """
 import logging
 import struct
@@ -20,8 +23,9 @@ PLAY_SITE, PLAY_BYTES = 0x004E0C48, bytes.fromhex("8bac83f0c60500")    # mov ebp
 BANK_DTI = 0x00D5A08C
 BANK_PATHS = tuple(b"sound\\se\\r1\\r100\\" + lang + b"\\r100" for lang in (b"eng", b"jpn"))
 OPEN, CLOSE = 0x33, 0x34
-MAGIC = b"RE1BOXS1"
-D_BANK, D_LOAD, D_PLAY, SIZE = 0x08, 0x10, 0x80, 0x100
+MAGIC = b"RE1BOXS2"
+SOUND, ROOM_BANK = 0x00D5971C, 0x5C6F4                       # the sound system; the room's own bank in it
+D_BANK, D_ROOM, D_LOAD, D_PLAY, SIZE = 0x08, 0x0C, 0x10, 0x80, 0x100
 
 
 def load_code(at: int, load: int) -> bytes:
@@ -36,9 +40,10 @@ def load_code(at: int, load: int) -> bytes:
     return bytes(c + bytes.fromhex("5f 5e 5b c20800"))
 
 
-def play_code(bank: int) -> bytes:
-    """What was there; then, for bank 1 and sounds 33h-35h, the bank at `bank` if there is one."""
-    return (PLAY_BYTES + bytes.fromhex("83f801 7517 8b442414 83e833 83f802 770b a1") + struct.pack("<I", bank)
+def play_code(bank: int, room: int) -> bytes:
+    """What was there; then, for bank 1 and sounds 33h-35h, the bank at `bank` if there is one and the room's own
+    bank (ebp) is still the one at `room`."""
+    return (PLAY_BYTES + bytes.fromhex("83f801 751f 3b2d") + struct.pack("<I", room) + bytes.fromhex("7517 8b442414 83e833 83f802 770b a1") + struct.pack("<I", bank)
             + bytes.fromhex("85c0 7402 8be8 c3"))
 
 
@@ -63,15 +68,17 @@ class BoxSound:
             self.base = base = conn.alloc_code(SIZE)
             conn.write_bytes(base, MAGIC + bytes(8))
             conn.write_bytes(base + D_LOAD, load_code(base + D_LOAD, load))
-            conn.write_bytes(base + D_PLAY, play_code(base + D_BANK))
+            conn.write_bytes(base + D_PLAY, play_code(base + D_BANK, base + D_ROOM))
             conn.write_code(play_site, b"\xe8" + struct.pack("<i", base + D_PLAY - (play_site + 5)) + b"\x66\x90")
             conn.write_code(load_site, b"\xe8" + struct.pack("<i", base + D_LOAD - (load_site + 5)))
         self.use(False)
 
     def use(self, on: bool) -> bool:
         """Take the box's sounds from the extra file. False: it isn't loaded (the room came before the client)."""
-        bank = 0
+        bank = own = 0
         if on:
+            sound = struct.unpack("<I", self.conn.read_bytes(rebase(self.conn, SOUND), 4))[0]
+            own = struct.unpack("<I", self.conn.read_bytes(sound + ROOM_BANK, 4))[0] if sound else 0
             bank = next(filter(None, (find_resource(self.conn, p, BANK_DTI) for p in BANK_PATHS)), 0)
-        self.conn.write_bytes(self.base + D_BANK, struct.pack("<I", bank))
+        self.conn.write_bytes(self.base + D_BANK, struct.pack("<II", bank, own))
         return bool(bank)

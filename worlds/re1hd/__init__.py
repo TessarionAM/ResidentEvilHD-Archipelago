@@ -27,7 +27,7 @@ from .locations import BOSS_RUSH_LOCATION_ID, RE1HDLocation, all_location_ids, e
 from .options import NOT_YET_IMPLEMENTED, OPTION_GROUPS, RE1HDOptions
 from . import door_locks, door_shuffle
 
-WORLD_VERSION = "0.9.36"
+WORLD_VERSION = "0.9.37"
 # The door randomiser isn't ready: no seed uses it and nothing mentions it (TessarionAM 2026-12-25). True for our own tests.
 DOOR_RANDOMISER = False
 LOCK_REROLLS = 40         # door randomiser: lock layouts tried before giving up (12 -> 40 on 2026-12-15: the game's one-way doors stay vanilla now, so fewer lock layouts can be joined up)
@@ -271,9 +271,9 @@ class RE1HDWorld(World):
                 log.warning("%s (%s): random_puzzles: laboratory_codes is off - it needs files_and_notes on.",
                             self.player_name, self.game)
                 return {}
-        digits = "".join(str(self.random.randint(0, 9)) for _ in range(4))
-        while digits == "8462":
-            digits = "".join(str(self.random.randint(0, 9)) for _ in range(4))
+        digits = "8462"
+        while digits == "8462":                    # the keypad has 1 to 9, no 0 (TessarionAM 2026-12-25 17:35)
+            digits = "".join(str(self.random.randint(1, 9)) for _ in range(4))
         words = self.random.sample(CODE_WORDS, 2)
         return {"keypad": digits, "name": self.random.choice(CODE_NAMES), "password": words[0],
                 "door1": words[1], "door2": "MOLE"}      # door2 opens nothing, client/lab_codes.py

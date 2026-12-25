@@ -25,7 +25,8 @@ OURS = b"\x8b\x8e\xc4\0\0\0" + b"\x81\xe1" + struct.pack("<I", ~SCENE & 0xFFFFFF
 
 
 def install(conn) -> bool:
-    """Before a save is loaded: at the title screen or any time after. False: not this game's code."""
+    """Before a save is loaded: at the title screen or any time after. False: not this game's code, or not
+    yet: Steam's copy is still unpacking itself when the client finds the game early (his logs 2026-12-25 15:03, 15:11)."""
     at = rebase(conn, LOAD)
     game = bytearray(GAME)
     for k in (1, 15):                                   # the two addresses in it, where the game really is
@@ -34,7 +35,6 @@ def install(conn) -> bool:
     if now == OURS:
         return True
     if now != bytes(game):
-        log.warning("Saves made during a scene: unexpected game code at %#x, left alone.", LOAD)
         return False
     conn.write_code(at, OURS)
     log.info("Saves made during a scene load normally.")

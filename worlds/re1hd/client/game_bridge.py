@@ -338,6 +338,10 @@ SEEN_ARRIVALS = {0x20A: [(0x208, 265.4, 0.0, -143.5)],
                  0x105: [(0x106, 693.8, 0.0, 17.3)], 0x106: [(0x105, -256.9, 200.0, 393.0)]}
 SIGNAL_ROCKETS_ID = 106
 PASSAGE_TO_HELIPORT = 0x501
+# The electronic locks (type 19) of the Passage to Heliport and the Cell let Jill through without the Master Key once flag
+# (0, 0xC0) is on (0x4ECED5; Jill is [state + 0x5110] = 1), set when she comes back from the Tyrant (0x4CD1A9). His log
+# 2026-12-25: into the Cell at 17:00:43, the Master Key at 17:14:28, and the map had both doors red.
+ELECTRIC_OPEN, ELECTRIC_DOORS = (0x214, 0), frozenset({45, 47})
 BLUE_HERB_ID = 36
 SHORTCUT_ROOMS = frozenset(room for room, _from in SHORTCUTS.values())
 from ..data import EXTRA_CHECKS
@@ -532,6 +536,7 @@ class GameBridge:
         self.sword_uses: Optional[int] = None
         self.locks_written = 0
         self.unlocked_flags: frozenset = frozenset()   # door unlock flags set in the game (Key Map)
+        self.timer_rockets = RocketGoalWatcher()       # the Signal Rockets were fired (client/lab_timer.py)
         self.jill_pos = None                           # (x, y, z) in the room's coordinates (Key Map)
         self.destination = ITEM_BOX              # set from slot_data by the client
         self.random_start = False                # option random_starting_inventory
@@ -619,6 +624,7 @@ class GameBridge:
         self.ammo_custom: dict = {}              # ammo_amounts custom: {game id: [lowest, highest]}
         self.defense_zero_since = None           # _defense_tick: equipped defensive item with count 0
         self.excess_seen: Dict[int, float] = {}   # _excess_weapon_tick: when an extra copy was first seen
+        self.defense_refused: Optional[int] = None   # equipped by us, not seen on her yet
         self.last_defense_kind = 0               # _defense_tick: what was equipped last (1 dagger, 2/3 stun gun)
         self.defense_retry_at = 0.0
         self.as_deadline: Optional[float] = None # a save is running until this time
@@ -638,6 +644,8 @@ class GameBridge:
         self.box_sort_due: Optional[float] = None   # when to (re)try the automatic sort
         self.box_open_deadline: Optional[float] = None   # item box anywhere request in flight
         self.box_opened = False                          # ... and the game took it
+        self.game_map_on, self.key_map_state, self._game_map_seen = True, None, None   # client/game_map.py; the state: see RE1HDClient
+        self.box_sound_room: Optional[int] = None        # the room the client opened the box in
         self.box_sound_until: Optional[float] = None     # when the room gets its own sounds back
         self.seed_tag = 0                        # this seed's tag (client sets it); 0 = don't check
         self.adopt_save = False                  # /adopt: tag the loaded save as this seed's
@@ -1973,6 +1981,8 @@ class GameBridge:
             try:                                # Key Map: doors you've unlocked show as ordinary doors
                 table = self.conn.read_bytes(flags + UNLOCK_FLAGS, 32)
                 self.unlocked_flags = frozenset(n for n in range(256) if table[n // 8] >> (n % 8) & 1)
+                if self.conn.read_bytes(flags + ELECTRIC_OPEN[0], 1)[0] >> ELECTRIC_OPEN[1] & 1:
+                    self.unlocked_flags |= ELECTRIC_DOORS
             except Exception:
                 pass
             slots, defense = self._slots(inv), self._defense(inv)     # before the flags: see _before_pickup
@@ -2021,6 +2031,8 @@ class GameBridge:
                 self._titles_tick(ours=False)
                 self._map_text_off()
                 self._abilities_tick([], number, ours=False)
+                self._game_map_tick(ours=False)
+                self._lab_timer_tick(number, ours=False)
                 return None
             if self.random_start and not self.state.start_swapped:
                 self._swap_start(inv, number, bits, slots)
@@ -2054,6 +2066,8 @@ class GameBridge:
                 self._box_reminder(number)
             self._box_open_poll()
             self._box_sound_tick(inv)
+            self._game_map_tick()
+            self._lab_timer_tick(number)
             self.last_bits = bits
             self._spot_state(bits)
             if not horde:
@@ -3632,10 +3646,19 @@ class GameBridge:
     def _scene_saves_tick(self):
         """Saves made during a scene load normally (client/scene_saves.py); in place before a save is loaded."""
         if getattr(self, "_scene_saves", None) is not self.conn:
+            now = time.time()
+            if getattr(self, "_scene_saves_for", None) is not self.conn:
+                self._scene_saves_for, self._scene_saves_since, self._scene_saves_next = self.conn, now, 0.0
+            if now < self._scene_saves_next:
+                return
+            self._scene_saves_next = now + 1                     # the game may still be unpacking its code
             try:
                 from .scene_saves import install
-                install(self.conn)
-                self._scene_saves = self.conn
+                if install(self.conn):
+                    self._scene_saves = self.conn
+                elif now - self._scene_saves_since > 60:
+                    self._scene_saves = self.conn
+                    log.warning("Saves made during a scene: unexpected game code, left alone.")
             except Exception:
                 log.debug("Scene saves: not yet", exc_info=True)
 
@@ -3657,6 +3680,7 @@ class GameBridge:
             if hook is None:
                 return
             if opening:
+                self.box_sound_room = self.current_room
                 hook.use(True)
             self.box_sound_until = None if opening else time.time() + 1.5
             if self.current_room in BOX_ROOM_NUMBERS:
@@ -3664,17 +3688,61 @@ class GameBridge:
         except Exception:
             log.debug("Item box sound failed", exc_info=True)
 
+    def _lab_timer_tick(self, number: Optional[int], ours: bool = True):
+        """No self-destruct (client/lab_timer.py). In another game's save it is as normal."""
+        from .lab_timer import LabTimer
+        timer = self._hook("The Laboratory's self-destruct", LabTimer, True)
+        if timer is None:
+            return
+        try:
+            if not ours:
+                timer.normal()
+                return
+            fired = self.timer_rockets.update(number, self.rockets_state_now() if number == RocketGoalWatcher.HELIPORT else None,
+                                              time.time())
+            if timer.tick(number, fired) is not None:
+                log.debug("Self-destruct: the clock was put back.")
+        except Exception:
+            log.debug("Self-destruct: the clock can't be read", exc_info=True)
+
+    def _game_map_tick(self, ours: bool = True):
+        """The game's own map (client/game_map.py): doors in the Key Map's colours, and a skull where the stalker is."""
+        from .game_map import DOOR_COUNT, GameMap, door_colours
+        hook = self._hook("Colours on the game's map", GameMap, self.game_map_on)
+        if hook is None:
+            return
+        try:
+            on, state = ours and self.game_map_on, self.key_map_state
+            if not on:
+                hook.set_colours([0] * DOOR_COUNT)
+            elif state is not None and state is not self._game_map_seen:
+                hook.set_colours(door_colours(state))
+            self._game_map_seen = state if on else None
+            from .map_key import MapKey
+            words = self._hook("The key on the game's map", MapKey, self.game_map_on)
+            painted = words is not None and words.painted()
+            hook.set_key(words.widths if on and painted else None)
+            info = self.stalker_info() if on else None
+            hook.set_stalker(hook.place(info[0], info[3]) if info else None, bool(info and info[2]), painted)
+        except Exception:
+            log.debug("The game's map: not updated", exc_info=True)
+
     def _box_sound_tick(self, inv: int):
         """The box was opened by the client: once it is shut again the lid sounds, then the room has its sounds back."""
         from .box_sound import BoxSound
         hook = self._hook("Item box sounds", BoxSound, bool(self.box_anywhere))
         if hook is None:
             return
-        if self.box_opened and self.box_open_deadline is None and not self._menu_open(inv):
+        if self.box_sound_room is not None and self.current_room != self.box_sound_room:
+            # Jill left with the box open (a shortcut) or just shut: that file went with its room (crash 2026-12-25 13:43)
+            self.box_sound_room = self.box_sound_until = None
+            self.box_opened = False
+            hook.use(False)
+        elif self.box_opened and self.box_open_deadline is None and not self._menu_open(inv):
             self.box_opened = False
             self._box_sound(False)
         elif self.box_sound_until is not None and time.time() > self.box_sound_until:
-            self.box_sound_until = None
+            self.box_sound_room = self.box_sound_until = None
             hook.use(False)
 
     def _box_open_poll(self):
@@ -4226,7 +4294,7 @@ class GameBridge:
         except Exception:
             return
         if kind in (1, 2, 3):
-            self.last_defense_kind = kind
+            self.last_defense_kind, self.defense_refused = kind, None
         action = None
         if kind in (1, 2, 3) and counts[112 if kind == 1 else 121] <= 0:
             action = ("remove_defense", ())
@@ -4238,6 +4306,8 @@ class GameBridge:
                 pick = stun
             else:
                 pick = 1 if counts[112] > 0 else stun
+            if self.defense_refused == pick and counts[112] > 0 and counts[121] > 0:
+                pick = stun if pick == 1 else 1        # the game didn't take it (his log 2026-12-25 17:50:27: eight times)
             action = ("equip_defense", (pick,))
         if action is None:
             self.defense_zero_since = None
@@ -4262,6 +4332,7 @@ class GameBridge:
             log.info("Defensive item %s was equipped with none left (count 0) - put it away, as the "
                      "game does when the last one is used.", "dagger" if kind == 1 else "stun gun")
         else:
+            self.defense_refused = action[1][0]                # until it is seen on her
             log.info("Defensive items held but none equipped - equipped the %s, as the game does.",
                      "dagger" if action[1][0] == 1 else "stun gun")
 

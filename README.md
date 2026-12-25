@@ -54,6 +54,7 @@ You can also follow the discord over in the games own [Discord](https://discord.
   of door animations.
 - A Key Map of every floor in the client: doors coloured by key, Jill's room from her actual
   position, hover details, boss skulls and instant shortcut buttons to visited save rooms.
+- The game's own map shows the same door colours, with a key, and a skull where the Tyrant stalker is.
 - A Tracker of the checks you can do now, sorted by area, and an Items tracker with the game's own pictures. The
   Items tracker can pop out into its own window or show beside the inventory.
 - Borderless fullscreen with on-screen messages, and a resolution setting.
@@ -95,8 +96,8 @@ This project was made with heavy use of AI. The tool is Claude, by Anthropic.
   descriptions and the documentation.
 - **Research into the game:** Claude did most of the work of finding memory addresses and game functions. The project
   also builds on work by other people; see the credits below.
-- **Art and sound:** no AI-made pictures or sounds are included. The Items tracker and the boss pictures are read from
-  your own copy of the game.
+- **Art and sound:** one picture is AI-made: the stalker's skull on the game's map, which Claude drew with code. There are
+  no AI-made sounds. The Items tracker and the boss pictures are read from your own copy of the game.
 - **What a person does:** TessarionAM sets the goals and features, decides the logic rules, plays the test builds, alone
   and in multiworlds, and reports what is wrong.
 - **Human review:** TessarionAM has read parts of the code, not all of it. Automated tests check the logic and the client,

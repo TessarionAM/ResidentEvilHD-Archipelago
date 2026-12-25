@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.37
+
+Seeds made with 0.9.36 work with this version. Everyone playing Resident Evil HD Remaster should update.
+
+**Fixed**
+- **No more self-destruct.** The Laboratory's three-minute countdown started on the way to the Heliport and followed you everywhere. It
+  never runs out now, so you can always go back for what is left.
+- **The Visual Data Room's code could have a 0 in it, and the keypad has no 0.** New seeds only use 1 to 9. In seeds made with
+  0.9.36, a 0 is now a 9, and the Visual Data Room Hint shows it.
+- A crash: opening the item box anywhere and using a Key Map shortcut before closing it could close the game.
+- Saves that load to a black screen: the fix from 0.9.36 didn't switch on if the client was open before the game.
+- X-Ray Room A only needs the Lab Login Hint, not the Lab Password Hint.
+- The Key Map no longer shows the Cell and the Passage to Heliport as closed when beating the Tyrant has opened them.
+- With both daggers and stun gun charges, Jill could be left with nothing equipped.
+
+**New: the game's own map**
+- Doors have the Key Map's colours: red if you can't open it yet, the key's colour once you have it, dark green for one-way
+  doors. A key on the map names the colours. `/gamemap off` turns it off.
+- With the Tyrant stalker on, a skull shows where he is.
+
 ## 0.9.36
 
 Make a new seed with this version. Item and location numbers from 0.9.35 are unchanged.

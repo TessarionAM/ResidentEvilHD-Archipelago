@@ -38,6 +38,12 @@ VANILLA = {"keypad": "8462", "name": "JOHN", "password": "ADA", "door1": "CELL",
 PLACES = {"keypad": KEYPAD, "name": NAME, "password": PASSWORD, "door1": DOOR1, "door2": DOOR2}
 
 
+def typeable(codes: Dict[str, str]) -> Dict[str, str]:
+    """The keypad has the numbers 1 to 9 (0x53EA06: the button's place + 1), and seeds made before 0.9.37 can have a 0 in
+    their code (TessarionAM 2026-12-25 17:35: "has no number 0 on it"): it is a 9 then, on the keypad and in the file."""
+    return {**codes, "keypad": codes["keypad"].replace("0", "9")} if codes.get("keypad") else dict(codes)
+
+
 def numbers(kind: str, value: str) -> List[int]:
     if kind == "keypad":
         return [int(c) for c in value]

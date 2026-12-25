@@ -255,7 +255,9 @@ def with_codes(doors):
     out = []
     for a, b, req, one_way in doors:
         if {a, b} in COMPUTER_LINKS:
-            req = tuple(r for r in req if r not in CODE_REPLACES) + CODE_FILES[:2]
+            # the login (the Mail) opens X-Ray Room A, the doors' password (the Memo) the Visual Data Room (his log 2026-12-25
+            # 16:52: into X-Ray Room A without the Memo)
+            req = tuple(r for r in req if r not in CODE_REPLACES) + CODE_FILES[:1 if "X-Ray Room A" in (a, b) else 2]
         out.append((a, b, req, one_way))
     return out
 

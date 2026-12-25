@@ -16,7 +16,7 @@ KEY_COLOURS: Dict[str, str] = {
     "Armor Key": "7cc8ff",        # light blue (TessarionAM)
     "Shield Key": "d9620b",       # dark orange (TessarionAM)
     "Helmet Key": "9b4dff",       # purple (TessarionAM)
-    "Royal Insignia Key": "b8912f", # old gold (2026-12-22)
+    "Royal Insignia Key": "b01c48", # crimson ("should be a shade of Red", TessarionAM, 2026-12-25)
     "Closet Key": "a5dcec",       # light blue, the hue of the key itself (TessarionAM, 2026-12-22)
     "Lock Pick": "ffb3d1",        # baby pink (TessarionAM)
     "Master Key": "ffffff",       # white

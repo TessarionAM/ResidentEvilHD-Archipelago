@@ -333,6 +333,16 @@ class RE1HDCommandProcessor(ClientCommandProcessor):
             ctx.ui.show_trackers(ctx.tracker_enabled)
         logger.info(f"Tracker tabs {setting.lower()}.")
 
+    def _cmd_gamemap(self, setting: str = ""):
+        """The Key Map's door colours and the stalker on the game's own map: /gamemap on | off"""
+        b = self.ctx.bridge
+        if b is None:
+            logger.info("Connect first.")
+            return
+        if setting.lower() in ("on", "off"):
+            b.game_map_on = setting.lower() == "on"
+        logger.info(f"Door colours on the game's map are {'on' if b.game_map_on else 'off'}. Use /gamemap on or /gamemap off.")
+
     def _cmd_box(self):
         """What has arrived in the item box since you last stood in an item box room."""
         b = self.ctx.bridge
@@ -687,7 +697,8 @@ class RE1HDContext(CommonContext):
             self.bridge.abilities = tuple(sd.get("abilities", ()))
             self.bridge.extras = tuple(sd.get("extras", ()))
             self.bridge.manual_reload = bool(sd.get("manual_reload", 0))
-            self.bridge.lab_codes = dict(sd.get("lab_codes") or {})
+            from .lab_codes import typeable
+            self.bridge.lab_codes = typeable(sd.get("lab_codes") or {})
             self.bridge.dog_statues = dict(sd.get("dog_statues") or {})
             self.arsenal = tuple(sd.get("arsenal") or ())
             self.bridge.puzzles = dict(sd.get("puzzles") or {})
@@ -1014,6 +1025,8 @@ class RE1HDContext(CommonContext):
                         self.key_map.update(received, active, checked, box_gate, ROOM_NAME_OF.get(number),
                                             unlocked, number, pos, found, bosses, stalker)
                         b = ctx.bridge
+                        if b is not None:
+                            b.key_map_state = self.key_map.state           # for the game's own map (game_map.py)
                         self.key_map.set_shortcuts(bool(b and b.shortcuts_on),
                                                    b.shortcuts_unlocked if b else frozenset(),
                                                    (b.shortcut.target_name or (b.shortcut_jump[0] if b.shortcut_jump else None))
@@ -1044,9 +1057,9 @@ PRANK_SECONDS = {"To Be Continued Trap": 6.5}
 # file (the new version is used from the next start).
 PRELOAD = ("filters", "crimson_trap", "fun_effects", "vignette", "window_mode", "key_map_view", "item_tracker_view", "game_icons", "boss_pictures", "shortcuts", "game_config",
            "box_sort", "door_data", "wrong_door", "held_traps", "overlay", "screen_colour", "screen_warp",
-           "box_sound", "armor_room", "clock", "books", "gallery", "gun_stats", "enemy_watch", "stalker", "enemy_rando", "enemy_rooms", "enemy_spots", "enemy_groups", "enemy_sounds", "documents", "souls", "license", "note_box", "ammo_shown", "always_there", "altar_pickups", "hint_titles", "dog_statues", "abilities", "lab_codes", "tracker_window", "horde", "hd_versions", "room_jump", "kivy_guard", "file_names", "item_names", "turned_controls", "yawn_view", "fresh_spawn", "game_picture", "file_hints", "read_hook", "enemy_fixes", "barry_shells", "herbs", "manual_reload", "scene_saves")
+           "box_sound", "armor_room", "clock", "books", "gallery", "gun_stats", "enemy_watch", "stalker", "enemy_rando", "enemy_rooms", "enemy_spots", "enemy_groups", "enemy_sounds", "documents", "souls", "license", "note_box", "ammo_shown", "always_there", "altar_pickups", "hint_titles", "dog_statues", "abilities", "lab_codes", "tracker_window", "horde", "hd_versions", "room_jump", "kivy_guard", "file_names", "item_names", "turned_controls", "yawn_view", "fresh_spawn", "game_picture", "file_hints", "read_hook", "enemy_fixes", "barry_shells", "herbs", "manual_reload", "scene_saves", "game_map", "map_key", "skull", "lab_timer")
 PRELOAD_WORLD = ("data", "hints", "items", "options", "door_locks", "logic_tracker", "tracker", "item_tracker", "game_data",
-                 "door_table")
+                 "door_table", "map_layout", "map_position", "map_render")
 
 
 def preload_modules():
