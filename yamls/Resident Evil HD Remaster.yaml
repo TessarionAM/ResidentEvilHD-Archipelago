@@ -34,7 +34,7 @@ game: Resident Evil HD Remaster
 requires:
   version: 0.6.7 # Version of Archipelago required for this yaml to work as expected.
   game:
-    Resident Evil HD Remaster: 0.9.35 # Version of the world required for this yaml to work as expected.
+    Resident Evil HD Remaster: 0.9.36 # Version of the world required for this yaml to work as expected.
 
 Resident Evil HD Remaster:
   ################
@@ -84,8 +84,7 @@ Resident Evil HD Remaster:
     # The bosses: the Crypt Crimson Head, Plant 42, Yawn in the Library, the Black Tiger, Neptune,
     # Lisa Trevor at the Altar and the Tyrant in the Laboratory.
     #
-    # Beat the other six before the Laboratory Tyrant: once it's dead the Laboratory self-destructs
-    # and there's no way back. Needs goal: complete_game.
+    # Needs goal: complete_game.
     'false': 50
     'true': 0
 
@@ -93,7 +92,7 @@ Resident Evil HD Remaster:
   # Locations #
   #############
   map_checks:
-    # Picking up a map is a location. You still get the map.
+    # Picking up a map is a location. The maps themselves are items: you see a map once you receive it.
     'true': 50
     'false': 0
 
@@ -103,7 +102,7 @@ Resident Evil HD Remaster:
     'true': 0
 
   files_and_notes:
-    # Reading each file or note for the first time is a location. You keep the file.
+    # Picking up a file is a location. The files themselves are items: you can read one once you receive it.
     'false': 50
     'true': 0
 
@@ -136,6 +135,38 @@ Resident Evil HD Remaster:
     # be beaten without a gun, whatever this is set to.
     'true': 50
     'false': 0
+
+  random_arsenal:
+    # How many different guns are in your seed. 0: all of them, as normal.
+    #
+    # Any other number: that many are picked at random from the Handgun, Samurai Edge, Shotgun, Assault Shotgun,
+    # Grenade Launcher, Magnum and Barry's Magnum, and the others can't be found. All ammo you find is for the guns that
+    # were picked. The knives are always there, the Rocket Launchers aren't. At least one gun is one that takes ammo.
+    #
+    # Without random_starting_inventory Jill starts with her Handgun, so it is always one of them.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 7
+    0: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-7: 0 # random value between 0 and 7
+
+  random_gun_stats:
+    # Every gun gets its own damage, clip size, fire rate and reload speed, each from 70% to 150% of normal. A gun
+    # also has a 15% chance of a bonus ability, such as Extra Pierce, Vampire or Slug (shotguns).
+    # The inventory shows a gun's stats, green if better and red if worse. Examine the gun to see its bonus.
+    'false': 50
+    'true': 0
+
+  manual_reload:
+    # Guns can't be loaded in the inventory or the item box. Jill has to reload them herself, with the
+    # reload button. The Grenade Launcher has no reload button in this game, so it is still loaded in the
+    # inventory.
+    'false': 50
+    'true': 0
 
   ammo_amounts:
     # How much ammo each ammo item gives. Applies to Handgun Magazines, Shotgun Shells, Grenade
@@ -173,10 +204,6 @@ Resident Evil HD Remaster:
     # The percentage of filler items (spare healing items and ammo) that are replaced by special
     # items. 0 to 100.
     #
-    # Filler items are picked with these chances: Handgun Magazine 25%, Green Herb 25%,
-    # Shotgun Shells 14%, First Aid Spray 9%, Red Herb 8%, Blue Herb 8%, Grenade Shells 4%,
-    # Magnum Rounds 3%, Acid Shells 2%, Incendiary Shells 2%.
-    #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
     # Maximum value is 100
@@ -187,8 +214,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   infinite_ammo_weight:
-    # How often a special item is Infinite Ammo, compared with the other special items:
-    # the gun Jill is holding uses no ammo for 60 seconds.
+    # How often a special item is Infinite Ammo: the gun Jill is holding uses no ammo for 60 seconds.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -200,8 +226,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   defence_bundle_weight:
-    # How often a special item is a Defence Bundle, compared with the other special items:
-    # one Dagger and one Battery Pack.
+    # How often a special item is a Defence Bundle: one Dagger and one Battery Pack.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -248,29 +273,120 @@ Resident Evil HD Remaster:
     random-high: 0 # random value weighted towards higher values
     random-range-1-100: 0 # random value between 1 and 100
 
+  #######################
+  # Abilities and Souls #
+  #######################
+  gun_license:
+    # Adds the Gun License to the items. Jill can't use any gun until you receive it. The Knife,
+    # Daggers and Battery Packs always work, and so does the Rocket Launcher at the Heliport.
+    'false': 50
+    'true': 0
+
+  strength_upgrade:
+    # Adds the Strength Upgrade to the items. Jill can't push statues, crates or furniture until you
+    # receive it.
+    'false': 50
+    'true': 0
+
+  second_strength_upgrade:
+    # Adds a second Strength Upgrade to the items: with it Jill pushes everything twice as fast.
+    # With strength_upgrade off there is only this one, and Jill can push from the start.
+    'false': 50
+    'true': 0
+
+  climbing_gear:
+    # Adds the Climbing Gear to the items. Jill can't climb onto or down from things, or go down
+    # the long ladders, until you receive it.
+    'false': 50
+    'true': 0
+
+  first_aid_training:
+    # Adds First Aid Training to the items. Jill can't combine herbs until you receive it.
+    'false': 50
+    'true': 0
+
+  boss_souls:
+    # Adds a soul for each of the seven bosses to the items. A boss isn't there until you receive its soul.
+    'false': 50
+    'true': 0
+
+  ###########
+  # Puzzles #
+  ###########
+  random_puzzles:
+    # New answers for the puzzles you set to true.
+    # The first four put the answer in a file, so they need files_and_notes on.
+    laboratory_codes: false
+    dog_statues: false
+    armor_room: false
+    dining_room_clock: false
+    large_gallery: false
+    room_003_books: false
+
+  #########
+  # Hints #
+  #########
+  hint_files:
+    # The files you receive, and Enrico, Kenneth, Forest and Richard, say where one of your items is.
+    # The files need files_and_notes on.
+    'false': 50
+    'true': 0
+
   ##############
   # Start Room #
   ##############
   random_start_room:
     # Start a new game in a random save room instead of the Main Hall.
-    # The game still begins in the Main Hall; about ten seconds in, the client moves Jill to the
-    # start room. The opening scene plays the first time you walk back into the Main Hall.
-    # Seeds only use a start room the game can be finished from.
     #
-    # off: Start in the Main Hall as normal.
+    # off: The Main Hall, as normal.
     # mansion_save_rooms: The Dining Room or the East Wing Storeroom.
     # save_rooms: Any of those, or the Mining Area, the Cabin or the Residence Storeroom.
     'off': 50
     mansion_save_rooms: 0
     save_rooms: 0
 
+  ###########
+  # Enemies #
+  ###########
+  tyrant_stalker:
+    # The Tyrant stalks you through the game.
+    'false': 50
+    'true': 0
+
+  tyrant_stalker_down_time:
+    # How many seconds the Tyrant stays down after you knock it down.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 30
+    # Maximum value is 600
+    120: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-30-600: 0 # random value between 30 and 600
+
+  enemy_randomiser:
+    # Shuffle the enemies.
+    #
+    # grouped: In each room, every enemy of one kind becomes the same thing.
+    # ungrouped: Every enemy is picked on its own.
+    # ungrouped_bosses: As ungrouped, with extra bosses in some rooms.
+    'off': 50
+    grouped: 0
+    ungrouped: 0
+    ungrouped_bosses: 0
+
+  main_hall_defence:
+    # A zombie wave game for while you wait for items. Use the Main Hall's front door twice in a row to
+    # start it or to leave. Nothing in it affects your seed.
+    'false': 50
+    'true': 0
+
   #########
   # Doors #
   #########
   door_lock_randomisation:
-    # Shuffle which key opens which door. Each key comes with as many uses as it has doors.
-    # Electronic doors, lifts, ladders, the game's own one-way doors (e.g. Graveyard to Large Gallery)
-    # and the doors of save rooms and boss rooms never change.
+    # Shuffle which key opens which door.
     #
     # disabled: The normal locks.
     # mansion_only: Mansion doors, with Mansion keys (Sword, Armor, Shield, Helmet, Lock Pick).
@@ -284,38 +400,22 @@ Resident Evil HD Remaster:
   locked_door_count:
     # How many doors are locked when door_lock_randomisation is on.
     #
-    # vanilla: The normal number (18 with mansion_only, 24 otherwise).
+    # vanilla: The normal number (19 with mansion_only, 25 otherwise).
     # fewer: 25% fewer.
     # more: 25% more.
     # many: 50% more.
-    # Or an exact number: up to 34 with mansion_only, up to 56 with regional or full.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
-    # Maximum value is 56
+    # Maximum value is 54
     vanilla: 50 # equivalent to -1
     random: 0
     random-low: 0 # random value weighted towards lower values
     random-high: 0 # random value weighted towards higher values
-    random-range-0-56: 0 # random value between 0 and 56
+    random-range-0-54: 0 # random value between 0 and 54
     fewer: 0 # equivalent to -2
     more: 0 # equivalent to -3
     many: 0 # equivalent to -4
-
-  door_randomisation:
-    # Shuffle where doors, ladders and lifts lead. Locks stay on their doors.
-    # Every seed can be finished, and every room you can reach has a way back.
-    # Story doors, one-way drops and the final escape route never change.
-    #
-    # off: The normal doors.
-    # coupled: Going back through a door takes you back to where you came from.
-    # decoupled: Each door always leads to the same place, but that place doesn't lead back.
-    #
-    # Still being tested: a story scene that doesn't expect a changed door could trap Jill, so keep
-    # a spare save.
-    'off': 50
-    coupled: 0
-    decoupled: 0
 
   ##############
   # Death Link #
@@ -337,15 +437,12 @@ Resident Evil HD Remaster:
   # Quality of Life #
   ###################
   item_box_auto_sort:
-    # Sort the item box whenever Jill walks into a room with an item box: keys first, then other
-    # story items, weapons, ammo and healing items, with matching stacks merged.
-    # You can also sort it at any time with /sortbox in the client.
+    # Sorts the item box when you walk into a room with one.
     'true': 50
     'false': 0
 
   item_box_anywhere:
-    # Open the item box without being at one: press F7, use item_box_button, or type /itembox in
-    # the client. The logic counts these rooms as places your received items can be taken from.
+    # Open the item box without being at one, with F7 or item_box_button.
     #
     # save_rooms: In any room with a typewriter.
     # off: Only at item boxes.
@@ -371,19 +468,17 @@ Resident Evil HD Remaster:
     back_plus_lb: 0
 
   key_map_shortcuts:
-    # Shortcut buttons on the client's Key Map, one for each typewriter room. Press one and the
-    # screen fades to black, then Jill is in that room. Each one unlocks once you've been there.
-    'true': 50
-    'false': 0
-
-  door_skip:
-    # Skip the door-opening animations. You can also switch this with /doorskip in the client.
+    # Buttons on the client's Key Map that take Jill to a typewriter room you have been in.
     'false': 50
     'true': 0
 
+  door_skip:
+    # Skip the door-opening animations.
+    'true': 50
+    'false': 0
+
   autosave:
-    # Save automatically, with no Ink Ribbon needed, whenever Jill walks into a save room.
-    # The Ink Ribbons in the starting item box are swapped for a random item.
+    # Save automatically, with no Ink Ribbon needed, when Jill walks into a save room.
     'false': 50
     'true': 0
 
@@ -401,24 +496,20 @@ Resident Evil HD Remaster:
     random-range-1-8: 0 # random value between 1 and 8
 
   autoload_after_death:
-    # After Jill dies, the client loads your autosave by itself as soon as the title screen's
-    # menu appears, putting you back in the last save room you walked into.
-    # Needs autosave, and only works once the client has autosaved at least once in this seed.
+    # After Jill dies, load your autosave by itself. Needs autosave.
     'false': 50
     'true': 0
 
   borderless_fullscreen:
-    # Run the game in borderless fullscreen so Archipelago messages can appear on top of it.
-    # Set the game itself to windowed mode. You can also switch this with /borderless in the client.
+    # Run the game in borderless fullscreen, so Archipelago messages can appear on top of it.
+    # Set the game itself to windowed mode.
     'false': 50
     'true': 0
 
   game_resolution:
-    # The resolution the game draws at. It's written to the game's config.ini and used the next
-    # time the game starts. A resolution higher than your monitor's is skipped.
+    # The resolution the game draws at, from the next time the game starts.
     #
     # keep: Don't change the game's setting.
-    # 1080p, 1440p, 4k: That resolution.
     keep: 50
     1080p: 0
     1440p: 0
@@ -429,7 +520,7 @@ Resident Evil HD Remaster:
   #########
   trap_percentage:
     # The percentage of filler items (spare healing items and ammo) that are replaced by traps.
-    # 0 to 100.
+    # 0 to 100. Set a trap's weight to 0 and it never appears.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -441,8 +532,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   damage_trap_weight:
-    # How often a trap is a Damage Trap, compared with the other traps: Jill loses health
-    # (see damage_trap_amount).
+    # How often a trap is a Damage Trap: Jill loses health.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -454,8 +544,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   poison_trap_weight:
-    # How often a trap is a Poison Trap, compared with the other traps: Jill is poisoned until
-    # she uses a Blue Herb.
+    # How often a trap is a Poison Trap: Jill is poisoned.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -467,8 +556,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   critical_damage_trap_weight:
-    # How often a trap is a Critical Damage Trap, compared with the other traps: Jill drops to 1
-    # health. It never kills.
+    # How often a trap is a Critical Damage Trap: Jill drops to 1 health.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -480,8 +568,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   ammo_leak_trap_weight:
-    # How often a trap is an Ammo Leak Trap, compared with the other traps: one stack of ammo in
-    # the inventory or item box is lost.
+    # How often a trap is an Ammo Leak Trap: one stack of ammo is lost.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -492,9 +579,20 @@ Resident Evil HD Remaster:
     random-high: 0 # random value weighted towards higher values
     random-range-0-100: 0 # random value between 0 and 100
 
+  crimson_head_trap_weight:
+    # How often a trap is a Crimson Head Trap: a Crimson Head appears at every door of the room.
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 100
+    0: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-100: 0 # random value between 0 and 100
+
   damage_trap_amount:
     # How much health a Damage Trap takes, as a percentage of Jill's maximum health (5 to 100).
-    # It always takes at least one health state.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 5
@@ -506,7 +604,7 @@ Resident Evil HD Remaster:
     random-range-5-100: 0 # random value between 5 and 100
 
   damage_trap_can_kill:
-    # Whether a Damage Trap can kill Jill. When false, it never takes her below 1 health.
+    # Whether a Damage Trap can kill Jill.
     'false': 50
     'true': 0
 
@@ -515,8 +613,7 @@ Resident Evil HD Remaster:
   #############
   fun_trap_percentage:
     # The percentage of the filler left after traps that is replaced by fun traps: harmless pranks
-    # that don't affect the game. The Archipelago message for a fun trap appears once the prank is
-    # over. 0 to 100.
+    # that don't affect the game. 0 to 100.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -540,8 +637,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   to_be_continued_trap_weight:
-    # How often a fun trap is To Be Continued: the screen fades to the words
-    # "To Be Continued..." and then back.
+    # How often a fun trap is To Be Continued: the screen fades to the words "To Be Continued..." and back.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -565,45 +661,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   fake_death_link_trap_weight:
-    # How often a fun trap is a Fake Death Link: a Death Link message that does nothing.
-    #
-    # You can define additional values between the minimum and maximum values.
-    # Minimum value is 0
-    # Maximum value is 100
-    25: 50
-    random: 0
-    random-low: 0 # random value weighted towards lower values
-    random-high: 0 # random value weighted towards higher values
-    random-range-0-100: 0 # random value between 0 and 100
-
-  window_shake_trap_weight:
-    # How often a fun trap is a Window Shake: the game window shakes for a moment (windowed or
-    # borderless fullscreen only).
-    #
-    # You can define additional values between the minimum and maximum values.
-    # Minimum value is 0
-    # Maximum value is 100
-    25: 50
-    random: 0
-    random-low: 0 # random value weighted towards lower values
-    random-high: 0 # random value weighted towards higher values
-    random-range-0-100: 0 # random value between 0 and 100
-
-  self_destruct_trap_weight:
-    # How often a fun trap is a Self-Destruct: a fake self-destruct announcement.
-    #
-    # You can define additional values between the minimum and maximum values.
-    # Minimum value is 0
-    # Maximum value is 100
-    25: 50
-    random: 0
-    random-low: 0 # random value weighted towards lower values
-    random-high: 0 # random value weighted towards higher values
-    random-range-0-100: 0 # random value between 0 and 100
-
-  black_and_white_trap_weight:
-    # How often a fun trap is a Black and White Trap: the screen loses its colour until Jill leaves
-    # the room. No damage.
+    # How often a fun trap is a Fake Death Link: a Death Link message that does nothing. Multiworlds only.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -615,8 +673,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   wrong_door_trap_weight:
-    # How often a fun trap is a Wrong Door: the next door leads to the Laboratory Cell
-    # ("Wesker caught you!"), locked for 15 seconds, then back to where Jill was.
+    # How often a fun trap is a Wrong Door: the next door leads to the Laboratory Cell for 15 seconds.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -628,8 +685,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   upside_down_trap_weight:
-    # How often a fun trap is an Upside Down Trap: the picture turns upside down until Jill leaves
-    # the room. Windowed or borderless fullscreen only.
+    # How often a fun trap is an Upside Down Trap: the picture and controls are upside down until you leave the room.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -641,8 +697,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   retro_1996_trap_weight:
-    # How often a fun trap is a 1996 Trap: until Jill leaves the room the picture goes 4:3,
-    # low resolution, with CRT scanlines. Windowed or borderless fullscreen only.
+    # How often a fun trap is a 1996 Trap: the picture looks like an old TV until you leave the room.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0
@@ -654,8 +709,7 @@ Resident Evil HD Remaster:
     random-range-0-100: 0 # random value between 0 and 100
 
   mirror_trap_weight:
-    # How often a fun trap is a Mirror Trap: the picture is mirrored left to right until Jill
-    # leaves the room. Windowed or borderless fullscreen only.
+    # How often a fun trap is a Mirror Trap: the picture and controls are mirrored until you leave the room.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 0

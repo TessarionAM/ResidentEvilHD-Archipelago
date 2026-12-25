@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.9.36
+
+Make a new seed with this version. Item and location numbers from 0.9.35 are unchanged.
+
+**New options** (all off by default)
+- **Enemy randomiser** (`enemy_randomiser`): `grouped`, `ungrouped`, or `ungrouped_bosses`, which adds extra bosses. A room keeps the same
+  enemies for the whole seed. Bosses and story scenes stay as they are.
+- **Tyrant stalker** (`tyrant_stalker`, `tyrant_stalker_down_time`): the Tyrant hunts Jill from room to room.
+- **Main Hall defence** (`main_hall_defence`): a zombie wave game with points and a shop, for while you wait for items. Your own items are
+  put away and given back.
+- **Random gun stats** (`random_gun_stats`): damage, clip size, fire rate and reload speed from 70% to 150%, and a 15% chance of a bonus
+  ability: Extra Pierce, Spread, Critical Hits, Ammo Saver, Vampire, Last Round, Boss Hunter or Slug. Point at a gun in the
+  inventory to see its stats, and examine it for the details.
+- **Random arsenal** (`random_arsenal`): only some of the guns are in the seed.
+- **Manual reload** (`manual_reload`): no loading guns in the inventory or the item box.
+- **Abilities as items:** `gun_license`, `strength_upgrade`, `second_strength_upgrade`, `climbing_gear`, `first_aid_training`.
+- **Boss souls** (`boss_souls`): a boss isn't there until you receive its soul.
+- **Random puzzles** (`random_puzzles`): new answers for the Laboratory codes, dog statues, Armor Room, Dining Room clock, Large
+  Gallery and Room 003 books. Set each one to true or false.
+- **Hint files** (`hint_files`): files, and Enrico, Kenneth, Forest and Richard, say where one of your items is, and add the hint to
+  Archipelago's list for free.
+- **Crimson Head Trap**, 0 by default because it has had little testing.
+
+**Options**
+- The option descriptions are much shorter. The details are in the setup guide.
+- New defaults: `door_skip` is on and `key_map_shortcuts` is off.
+
+**Locations and items**
+- Maps and files are items as well as checks: you see a map or read a file once you receive it.
+- New items: the Samurai Edge and the Closet Key, which opens the Hidden Wardrobe. New check: the Attic's Assault Shotgun.
+- The Cerberus Collar on the Outside Balcony is no longer a check of its own.
+- "Dining Room 2F - File" is now called "First Self-Defence Item - Note": it appears with the first dagger, battery pack or flash
+  grenade, wherever that is.
+
+**Client**
+- New Items tab with the game's own pictures, in its own window or beside the inventory, with a death counter.
+- The Tracker tab lists the checks you can do now by area and room.
+- The Key Map shows the bosses' pictures.
+- Notes and maps tell you in the game's own text box what was hidden there.
+- Upside Down, Mirror and 1996 are drawn by the game itself, turn the controls too and leave Steam's overlay alone.
+- Blue herbs cure Yawn's poison.
+- Crimson Heads and an enemy you left alive are still there when you come back.
+- The autosave waits until a scene is over. A save made during a scene loaded to a black screen; such saves load again now.
+- The client no longer writes whole pictures into its log, and its research commands are hidden until `/research on`.
+
+**Logic**
+- Door locks can no longer trap Jill in the Concrete Passage.
+- Barry's Magnum and photograph in Jessica's Tomb can always be taken after Lisa Trevor.
+- After the Tyrant the Laboratory's lift goes to Jessica's Tomb, so the way back is open.
+
+**Removed options:** `danger_flash_trap_weight`, `window_shake_trap_weight`, `self_destruct_trap_weight` and
+`black_and_white_trap_weight`. An old YAML with these lines only gives a warning.
+
 ## 0.9.35
 
 From players' reports (TessarionAM, 2026-12-15):
